@@ -41,3 +41,9 @@ Requires **.NET SDK** (`netstandard2.1`) and **Nuclear Option** with **BepInEx 5
 - **Shockfront Studios** — Creators of *Nuclear Option*.
 - **BepInEx & Harmony** — Runtime plugin loader and patching framework.
 
+## License & Third-Party Assets
+- **Mod Source Code (`src/`, `tools/`, `ArmoredCore4NO.csproj`):** Licensed under the [MIT License](LICENSE) — free to use, modify, and share for non-commercial or open-source modding with attribution.
+- **Game Assets & Binaries (Excluded from Repo):** *Armored Core 4 / For Answer* meshes, textures, animations, and audio remain the copyrighted property of **FromSoftware**. *Nuclear Option* assemblies and assets remain the property of **Shockfront Studios**.
+- This repository intentionally excludes `Assets/` and compiled game/mod DLLs via `.gitignore`. Users should extract assets from their own copy of the game using `tools/export_ac4_pack.py`. This is an unofficial, non-commercial fan project.
+
+
