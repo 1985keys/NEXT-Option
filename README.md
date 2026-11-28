@@ -29,10 +29,11 @@ Requires **.NET SDK** (`netstandard2.1`) and **Nuclear Option** with **BepInEx 5
    dotnet build ArmoredCore4NO.csproj -c Release
    ```
    The `.csproj` `DeployPlugin` target automatically copies `ArmoredCore4NO.dll` to `<NoGameDir>\BepInEx\plugins\ArmoredCore4NO\`.
-3. Place the exported `Assets\` folder alongside `ArmoredCore4NO.dll` inside `BepInEx\plugins\ArmoredCore4NO\` (generated from your own AC4/ACFA game files using `tools/export_ac4_pack.py`).
+3. Copy the `Assets\` folder from this repository alongside `ArmoredCore4NO.dll` inside `BepInEx\plugins\ArmoredCore4NO\`.
 
 ## Repository Structure
 - `src/` — C# BepInEx plugin source (`AC4Plugin`, `AC4Session`, `AC4Motor`, `AC4Animator`, `AC4Assembler`, `AC4FCS`, `AC4Weapons`, `AC4VfxBank`, `AC4HUD`, `AC4GarageUI`, etc.)
+- `Assets/` — Converted AC4/ACFA meshes, textures, animations, audio, and catalog data
 - `tools/` — Asset extraction and FLVER mesh repair scripts (`export_ac4_pack.py`, `fix_acfa_flver_meshes.py`)
 - `ArmoredCore4NO.csproj` — .NET project file
 
@@ -43,7 +44,6 @@ Requires **.NET SDK** (`netstandard2.1`) and **Nuclear Option** with **BepInEx 5
 
 ## License & Third-Party Assets
 - **Mod Source Code (`src/`, `tools/`, `ArmoredCore4NO.csproj`):** Licensed under the [MIT License](LICENSE) — free to use, modify, and share for non-commercial or open-source modding with attribution.
-- **Game Assets & Binaries (Excluded from Repo):** *Armored Core 4 / For Answer* meshes, textures, animations, and audio remain the copyrighted property of **FromSoftware**. *Nuclear Option* assemblies and assets remain the property of **Shockfront Studios**.
-- This repository intentionally excludes `Assets/` and compiled game/mod DLLs via `.gitignore`. Users should extract assets from their own copy of the game using `tools/export_ac4_pack.py`. This is an unofficial, non-commercial fan project.
+- **Game Assets (`Assets/`):** *Armored Core 4 / For Answer* meshes, textures, animations, and audio remain the copyrighted property of **FromSoftware**. *Nuclear Option* assemblies and assets remain the property of **Shockfront Studios**. This is an unofficial, non-commercial fan project.
 
 
