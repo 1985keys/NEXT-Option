@@ -1,0 +1,15 @@
+# Build outputs
+bin/
+obj/
+.vs/
+*.user
+*.dll
+*.pdb
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Mod runtime / extracted assets (distribute via Releases or tools/)
+Assets/
+save.json
