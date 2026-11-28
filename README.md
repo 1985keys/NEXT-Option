@@ -35,3 +35,9 @@ Requires **.NET SDK** (`netstandard2.1`) and **Nuclear Option** with **BepInEx 5
 - `src/` — C# BepInEx plugin source (`AC4Plugin`, `AC4Session`, `AC4Motor`, `AC4Animator`, `AC4Assembler`, `AC4FCS`, `AC4Weapons`, `AC4VfxBank`, `AC4HUD`, `AC4GarageUI`, etc.)
 - `tools/` — Asset extraction and FLVER mesh repair scripts (`export_ac4_pack.py`, `fix_acfa_flver_meshes.py`)
 - `ArmoredCore4NO.csproj` — .NET project file
+
+## Credits & Acknowledgments
+- **FromSoftware** — Creators of *Armored Core 4* and *Armored Core: For Answer* (NEXT designs, parts, animations, VFX, and audio).
+- **Shockfront Studios** — Creators of *Nuclear Option*.
+- **BepInEx & Harmony** — Runtime plugin loader and patching framework.
+
