@@ -349,8 +349,8 @@ namespace ArmoredCore4NO
             root.transform.localPosition = localPos;
             root.transform.localRotation = SafeLookRotation(localDir);
 
-            Color hdrOuter = flameColor * 2.5f;
-            Color hdrInner = Color.Lerp(flameColor, Color.white, 0.72f) * 3.0f;
+            Color hdrOuter = flameColor * 3.1f;
+            Color hdrInner = Color.Lerp(flameColor, Color.white, 0.80f) * 3.6f;
 
             // AC4 thruster cones extend along -Z, so rotate 180Y to exhaust along +Z (localDir)
             if (scale >= 1.25f)
@@ -390,16 +390,16 @@ namespace ArmoredCore4NO
 
             var main = ps.main;
             main.loop = true;
-            main.startLifetime = 0.14f;
-            main.startSpeed = 14f * scale;
-            main.startSize = 0.42f * scale;
-            main.startColor = Color.Lerp(flameColor, Color.white, 0.35f);
-            main.maxParticles = 20;
+            main.startLifetime = 0.22f;
+            main.startSpeed = 18f * scale;
+            main.startSize = 0.52f * scale;
+            main.startColor = Color.Lerp(flameColor, Color.white, 0.45f);
+            main.maxParticles = 28;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 
             var em = ps.emission;
             em.enabled = true;
-            em.rateOverTime = 24f;
+            em.rateOverTime = 34f;
 
             var shape = ps.shape;
             shape.enabled = true;
@@ -423,21 +423,21 @@ namespace ArmoredCore4NO
             go.transform.rotation = SafeLookRotation(exhaustDir);
 
             var rends = new List<Renderer>(4);
-            Color hdr = tint * 2.6f;
-            Color hdrCore = Color.Lerp(tint, Color.white, 0.5f) * 2.8f;
+            Color hdr = tint * 3.1f;
+            Color hdrCore = Color.Lerp(tint, Color.white, 0.62f) * 3.4f;
 
-            // AC4 QuickBoost bell & XZ shock ring
+            // AC4 QuickBoost bell & dual XZ shock ring
             SpawnSfxMesh("sfx_s1020", go.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                Vector3.one, hdr, 3154, rends);
+                Vector3.one * 1.12f, hdr, 3154, rends);
             SpawnSfxMesh("sfx_s1069", go.transform, Vector3.zero, Quaternion.Euler(90f, 0f, 0f),
-                Vector3.one * 0.45f, hdrCore, 3150, rends);
+                Vector3.one * 0.58f, hdrCore, 3150, rends);
 
-            var ps = AddAc4ParticleBurst(go.transform, "s1038", true, hdrCore, 14, 0.28f, 10f * scale, 26f * scale,
-                0.75f * scale, 0.08f, 0.3f * scale, coneAngle: 24f);
+            var ps = AddAc4ParticleBurst(go.transform, "s1038", true, hdrCore, 18, 0.32f, 12f * scale, 32f * scale,
+                0.95f * scale, 0.08f, 0.35f * scale, coneAngle: 26f);
 
-            var lgt = TryAttachTransientLight(go, tint, 10f * scale, 42f * scale, highPriority: true);
+            var lgt = TryAttachTransientLight(go, tint, 12f * scale, 46f * scale, highPriority: true);
             var anim = go.AddComponent<AC4TempExpandFade>();
-            anim.SetupRenderers(rends, lgt, Vector3.one * (0.95f * scale), Vector3.one * (3.1f * scale), 0.28f, ps);
+            anim.SetupRenderers(rends, lgt, Vector3.one * (0.95f * scale), Vector3.one * (3.45f * scale), 0.30f, ps);
         }
 
         public static void SpawnAssaultArmorBlast(Vector3 center, Color kojimaColor, float radius = 115f)

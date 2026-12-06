@@ -2,14 +2,15 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Newtonsoft.Json;
+using UnityEngine;
 
 namespace ArmoredCore4NO
 {
     [Serializable]
     public class AC4SaveState
     {
-        public long credits = 10000000;
-        public bool unlockAllParts = true;
+        public long credits = 450000;
+        public bool unlockAllParts = false;
         public HashSet<string> unlockedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public AC4Loadout activeLoadout = new AC4Loadout();
         public List<AC4Loadout> customBlueprints = new List<AC4Loadout>();
@@ -70,6 +71,28 @@ namespace ArmoredCore4NO
                 Current.activeLoadout.frsTuning = new int[32];
             if (Current.activeLoadout.stabilizers == null)
                 Current.activeLoadout.stabilizers = new Dictionary<string, int>();
+            UnlockLoadoutParts(Current.activeLoadout);
+        }
+
+        public static void UnlockLoadoutParts(AC4Loadout lo)
+        {
+            if (lo == null) return;
+            void AddKey(string cat, int id) { if (id > 0) Current.unlockedKeys.Add($"{cat}:{id}"); }
+            AddKey("head", lo.headId);
+            AddKey("core", lo.coreId);
+            AddKey("arms", lo.armsId);
+            AddKey("legs", lo.legsId);
+            AddKey("fcs", lo.fcsId);
+            AddKey("generator", lo.generatorId);
+            AddKey("booster", lo.boosterId);
+            AddKey("backbooster", lo.backBoosterId);
+            AddKey("sidebooster", lo.sideBoosterId);
+            AddKey("overedbooster", lo.overedBoosterId);
+            AddKey("arm_unit", lo.armUnitRId);
+            AddKey("arm_unit", lo.armUnitLId);
+            AddKey("back_unit", lo.backUnitRId);
+            AddKey("back_unit", lo.backUnitLId);
+            AddKey("shoulder", lo.shoulderId);
         }
 
         public static void Save()
@@ -99,16 +122,64 @@ namespace ArmoredCore4NO
             if (part == null) { msg = "Invalid part."; return false; }
             if (!IsOwned(part.category, part.id))
             {
-                if (Current.credits < part.price)
+                int price = Mathf.Max(0, part.price);
+                if (Current.credits < price)
                 {
-                    msg = $"Insufficient COAM ({Current.credits:N0} / {part.price:N0}).";
+                    msg = $"Insufficient COAM ({Current.credits:N0} / {price:N0})";
+                    AC4Session.SetToast(msg, 2.8f);
                     return false;
                 }
-                Current.credits -= part.price;
+                Current.credits -= price;
                 Current.unlockedKeys.Add($"{part.category}:{part.id}");
+                msg = $"Purchased {part.name} (-{price:N0} COAM)";
+                AC4Session.SetToast(msg, 2.4f);
             }
-            msg = $"Equipped {part.name}";
+            else
+            {
+                msg = $"Equipped {part.name}";
+            }
             Save();
+            return true;
+        }
+
+        public static int ComputePresetMissingCost(AC4PresetDef pr)
+        {
+            if (pr == null || Current.unlockAllParts) return 0;
+            var lo = AC4Catalog.LoadoutFromPreset(pr);
+            int total = 0;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void Check(string cat, int id)
+            {
+                if (id <= 0 || IsOwned(cat, id)) return;
+                string k = $"{cat}:{id}";
+                if (!seen.Add(k)) return;
+                var p = AC4Catalog.GetPart(cat, id);
+                if (p != null) total += Mathf.Max(0, p.price);
+            }
+            Check("head", lo.headId); Check("core", lo.coreId); Check("arms", lo.armsId); Check("legs", lo.legsId);
+            Check("fcs", lo.fcsId); Check("generator", lo.generatorId); Check("booster", lo.boosterId);
+            Check("backbooster", lo.backBoosterId); Check("sidebooster", lo.sideBoosterId); Check("overedbooster", lo.overedBoosterId);
+            Check("arm_unit", lo.armUnitRId); Check("arm_unit", lo.armUnitLId);
+            Check("back_unit", lo.backUnitRId); Check("back_unit", lo.backUnitLId);
+            Check("shoulder", lo.shoulderId);
+            return total;
+        }
+
+        public static bool TryBuyAndEquipPreset(AC4PresetDef pr)
+        {
+            if (pr == null) return false;
+            int cost = ComputePresetMissingCost(pr);
+            if (cost > 0 && Current.credits < cost)
+            {
+                AC4Session.SetToast($"Need {cost:N0} COAM for {pr.name} (have {Current.credits:N0})", 3.0f);
+                return false;
+            }
+            if (cost > 0) Current.credits -= cost;
+            var lo = AC4Catalog.LoadoutFromPreset(pr);
+            UnlockLoadoutParts(lo);
+            Current.activeLoadout = lo;
+            Save();
+            if (cost > 0) AC4Session.SetToast($"Purchased {pr.name} (-{cost:N0} COAM)", 2.6f);
             return true;
         }
     }

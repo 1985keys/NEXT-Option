@@ -102,6 +102,18 @@ namespace ArmoredCore4NO
             GUILayout.BeginHorizontal();
             GUILayout.Label($"<b><size=17>ARMORED CORE 4  //  NEXT GARAGE</size></b>  |  COAM: {AC4SaveData.Current.credits:N0}");
             GUILayout.FlexibleSpace();
+            bool freeBuild = AC4SaveData.Current.unlockAllParts;
+            GUI.backgroundColor = freeBuild ? new Color(0.35f, 0.85f, 0.65f) : Color.white;
+            if (GUILayout.Button(freeBuild ? "FREE BUILD: ON" : "FREE BUILD: OFF", GUILayout.Width(120), GUILayout.Height(26)))
+            {
+                AC4SaveData.Current.unlockAllParts = !freeBuild;
+                AC4SaveData.Save();
+            }
+            GUI.backgroundColor = Color.white;
+            if (AC4Session.PlayerMotor != null && GUILayout.Button("UNSTUCK [K]", GUILayout.Width(100), GUILayout.Height(26)))
+            {
+                AC4Session.PlayerMotor.Unstuck();
+            }
             if (GUILayout.Button("TEST DEPLOY [F9/Ins]", GUILayout.Width(155), GUILayout.Height(26)))
             {
                 Toggle();
@@ -172,10 +184,15 @@ namespace ArmoredCore4NO
             foreach (var p in parts)
             {
                 bool eq = p.id == GetCurrentSlotPartId(lo, curSlot.cat, curSlot.variant);
-                GUI.backgroundColor = eq ? new Color(0.25f, 0.9f, 0.55f) : Color.white;
+                bool owned = AC4SaveData.IsOwned(p.category, p.id);
+                bool afford = AC4SaveData.Current.credits >= p.price;
+                GUI.backgroundColor = eq ? new Color(0.25f, 0.9f, 0.55f)
+                                    : (!owned && !afford) ? new Color(0.85f, 0.38f, 0.35f)
+                                    : Color.white;
+                string costTag = owned ? "[OWNED]" : $"[BUY: {p.price:N0}]";
                 string extra = p.weapon != null
-                    ? $"[{p.subCategory}] DMG:{p.weapon.damagePower} RNG:{p.weapon.effectiveRange} AMMO:{p.weapon.magBullets * p.weapon.magCartridges}"
-                    : $"WT:{p.weight} EN:{p.enDrain} {(p.ap > 0 ? "AP:" + p.ap : "")}";
+                    ? $"{costTag} [{p.subCategory}] DMG:{p.weapon.damagePower} RNG:{p.weapon.effectiveRange} AMMO:{p.weapon.magBullets * p.weapon.magCartridges}"
+                    : $"{costTag} WT:{p.weight} EN:{p.enDrain} {(p.ap > 0 ? "AP:" + p.ap : "")}";
                 if (GUILayout.Button($"{p.name} ({p.maker})\n<size=10>{extra}</size>", GUILayout.Height(40)))
                     AC4GarageLogic.EquipPart(p, curSlot.variant);
             }
@@ -193,13 +210,16 @@ namespace ArmoredCore4NO
             _presetScroll = GUILayout.BeginScrollView(_presetScroll, GUILayout.Height(Screen.height - 245));
             foreach (var pr in presets)
             {
-                string tag = pr.rank > 0 ? $"[RANK {pr.rank}] {pr.pilot} // {pr.name} ({pr.org})" : $"[SCHEMATIC] {pr.name} ({pr.pilot})";
+                int cost = AC4SaveData.ComputePresetMissingCost(pr);
+                string costStr = cost <= 0 ? "OWNED" : $"{cost:N0} COAM";
+                string tag = pr.rank > 0 ? $"[RANK {pr.rank}] {pr.pilot} // {pr.name} ({pr.org})  [{costStr}]" : $"[SCHEMATIC] {pr.name} ({pr.pilot})  [{costStr}]";
                 if (GUILayout.Button(tag, GUILayout.Height(30)))
                 {
-                    AC4SaveData.Current.activeLoadout = AC4Catalog.LoadoutFromPreset(pr);
-                    AC4SaveData.Save();
-                    AC4GarageLogic.RefreshPreview();
-                    AC4SfxBank.Play2D("se_menu", 1, 0.7f);
+                    if (AC4SaveData.TryBuyAndEquipPreset(pr))
+                    {
+                        AC4GarageLogic.RefreshPreview();
+                        AC4SfxBank.Play2D("se_menu", 1, 0.7f);
+                    }
                 }
             }
             GUILayout.EndScrollView();
@@ -244,19 +264,21 @@ namespace ArmoredCore4NO
         {
             Color c = AC4ColorConfig.ParseHex(hex, Color.gray);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, GUILayout.Width(115));
-            GUILayout.Label("R", GUILayout.Width(16)); c.r = GUILayout.HorizontalSlider(c.r, 0f, 1f, GUILayout.Width(135));
-            GUILayout.Label("G", GUILayout.Width(16)); c.g = GUILayout.HorizontalSlider(c.g, 0f, 1f, GUILayout.Width(135));
-            GUILayout.Label("B", GUILayout.Width(16)); c.b = GUILayout.HorizontalSlider(c.b, 0f, 1f, GUILayout.Width(135));
+            GUILayout.Label(label, GUILayout.Width(105));
+            Color prevBg = GUI.color;
+            GUI.color = new Color(c.r, c.g, c.b, 1f);
+            GUILayout.Box("", GUILayout.Width(24), GUILayout.Height(18));
+            GUI.color = prevBg;
+            GUILayout.Label("R", GUILayout.Width(14)); c.r = GUILayout.HorizontalSlider(c.r, 0f, 1f, GUILayout.Width(124));
+            GUILayout.Label("G", GUILayout.Width(14)); c.g = GUILayout.HorizontalSlider(c.g, 0f, 1f, GUILayout.Width(124));
+            GUILayout.Label("B", GUILayout.Width(14)); c.b = GUILayout.HorizontalSlider(c.b, 0f, 1f, GUILayout.Width(124));
             string newHex = "#" + ColorUtility.ToHtmlStringRGB(c);
-            if (!string.Equals(newHex, hex, StringComparison.OrdinalIgnoreCase))
+            bool changed = !string.Equals(newHex, hex, StringComparison.OrdinalIgnoreCase);
+            if (changed) hex = newHex;
+            if ((changed && Event.current != null && Event.current.type == EventType.MouseUp) || GUILayout.Button("APPLY", GUILayout.Width(60)))
             {
-                hex = newHex;
-                if (GUILayout.Button("APPLY", GUILayout.Width(64))) { AC4SaveData.Save(); AC4GarageLogic.RefreshPreview(); }
-            }
-            else if (GUILayout.Button("APPLY", GUILayout.Width(64)))
-            {
-                AC4SaveData.Save(); AC4GarageLogic.RefreshPreview();
+                AC4SaveData.Save();
+                AC4GarageLogic.RefreshPreview();
             }
             GUILayout.EndHorizontal();
         }
@@ -307,7 +329,9 @@ namespace ArmoredCore4NO
             }
             foreach (var p in list)
             {
-                if (GUILayout.Button($"{p.name} (WT:{p.weight})", GUILayout.Height(26)))
+                bool owned = AC4SaveData.IsOwned(p.category, p.id);
+                string tag = owned ? "[OWNED]" : $"[BUY: {p.price:N0}]";
+                if (GUILayout.Button($"{p.name}  {tag} (WT:{p.weight})", GUILayout.Height(26)))
                     AC4GarageLogic.EquipPart(p, s.variant);
             }
             GUILayout.EndScrollView();

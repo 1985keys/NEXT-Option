@@ -238,9 +238,9 @@ namespace ArmoredCore4NO
             if (mat.HasProperty("_Color")) mat.SetColor("_Color", baseCol);
 
             // Metallic / Smoothness for rich painted armor sheen (glossy glass if alphaBlend)
-            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", alphaBlend ? 0.15f : 0.55f);
-            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", alphaBlend ? 0.88f : 0.58f);
-            if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", alphaBlend ? 0.88f : 0.58f);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", alphaBlend ? 0.15f : 0.36f);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", alphaBlend ? 0.88f : 0.54f);
+            if (mat.HasProperty("_Glossiness")) mat.SetFloat("_Glossiness", alphaBlend ? 0.88f : 0.54f);
 
             if (norm != null && mat.HasProperty("_BumpMap"))
             {
@@ -303,28 +303,36 @@ namespace ArmoredCore4NO
             bool anyEmis = false;
             for (int i = 0; i < dp.Length; i++)
             {
-                float lum = dp[i].r / 255f; // high-res AO & wear baked in _diff
-                byte mr = mp[i].r, mg = mp[i].g, mb = mp[i].b, ma = mp[i].a;
+                float lum = Mathf.Max(dp[i].r, Mathf.Max(dp[i].g, dp[i].b)) / 255f; // high-res AO & wear baked in _diff
+                float fr = mp[i].r / 255f;
+                float fg = mp[i].g / 255f;
+                float fb = mp[i].b / 255f;
+                float fa = mp[i].a / 255f;
 
                 Color zoneCol;
-                if (ma > 20)
+                if (fa > 0.08f)
                 {
                     anyEmis = true;
-                    zoneCol = Color.Lerp(cJnt, cEye, ma / 255f);
+                    zoneCol = Color.Lerp(cJnt, cEye, fa);
                 }
-                else if (mr > 128 && mg > 128)
-                    zoneCol = cOpt;
-                else if (mr > 128)
-                    zoneCol = cBase;
-                else if (mg > 128)
-                    zoneCol = cAid;
-                else if (mb > 128)
-                    zoneCol = cSup;
                 else
-                    zoneCol = cJnt;
+                {
+                    float wOpt = Mathf.Min(fr, fg);
+                    float wBase = Mathf.Clamp01(fr - wOpt);
+                    float wAid = Mathf.Clamp01(fg - wOpt);
+                    float wSup = fb;
+                    float wSum = wOpt + wBase + wAid + wSup;
+                    float wJnt = Mathf.Clamp01(1f - wSum);
+                    float norm = wSum > 1f ? (1f / wSum) : 1f;
+                    zoneCol = cBase * (wBase * norm)
+                            + cAid * (wAid * norm)
+                            + cSup * (wSup * norm)
+                            + cOpt * (wOpt * norm)
+                            + cJnt * wJnt;
+                }
 
-                // Multiply by base AO + subtle specular contrast so dark joints stay crisp & plates pop
-                float shade = ma > 20 ? 1.0f : Mathf.Lerp(0.45f, 1.15f, lum);
+                // Multiply by base AO + subtle specular contrast so dark joints stay crisp & painted plates stay true to color
+                float shade = fa > 0.08f ? 1.0f : Mathf.Lerp(0.52f, 1.12f, lum);
                 outAlb[i] = new Color32(
                     (byte)Mathf.Clamp(Mathf.RoundToInt(zoneCol.r * shade * 255f), 0, 255),
                     (byte)Mathf.Clamp(Mathf.RoundToInt(zoneCol.g * shade * 255f), 0, 255),

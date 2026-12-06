@@ -311,9 +311,8 @@ namespace ArmoredCore4NO
 
             float maxRng = Mathf.Max(850f, w.effectiveRange * 2.2f);
             Vector3 end = start + dir * maxRng;
-            float dmg = Mathf.Clamp(w.damagePower * 0.48f, 120f, 9500f);
-
             bool isKojima = st.part.subCategory.Contains("KOJIMA") || w.kojiDrain > 0;
+            float dmg = Mathf.Clamp(w.damagePower * 0.032f, 22f, isKojima ? 320f : 210f);
             Color col = isKojima ? new Color(0.25f, 1.0f, 0.72f)
                       : st.part.subCategory.Contains("HI-LASER") ? new Color(0.95f, 0.35f, 1.0f)
                       : new Color(0.35f, 0.78f, 1.0f);
@@ -355,7 +354,11 @@ namespace ArmoredCore4NO
             var m0 = NextMuzzle(st);
             Vector3 targetPt = _fcs.GetAimPoint(m0.position, speed);
             Vector3 baseDir = (targetPt - m0.position).normalized;
-            float spreadDeg = Mathf.Clamp((100 - w.precision) * 0.04f + (pellets > 1 ? 2.4f : 0.25f), 0.1f, 6.0f);
+            bool isAuto = st.part.subCategory.Contains("GATLING") || st.part.subCategory.Contains("MACHINE GUN") || w.reloadFrames <= 10;
+            float spreadDeg = pellets > 1
+                ? Mathf.Clamp((100 - w.precision) * 0.03f + 1.6f, 1.4f, 3.4f)
+                : (isAuto ? Mathf.Clamp((100 - w.precision) * 0.012f + 0.25f, 0.2f, 1.05f)
+                          : Mathf.Clamp((100 - w.precision) * 0.005f + 0.05f, 0.05f, 0.42f));
 
             AC4VfxBank.SpawnMuzzleFlash(
                 m0.position,
@@ -367,17 +370,20 @@ namespace ArmoredCore4NO
             for (int i = 0; i < pellets; i++)
             {
                 var m = (i == 0) ? m0 : NextMuzzle(st);
+                Vector3 muzzleAimDir = (i == 0 || m == m0) ? baseDir : (targetPt - m.position).normalized;
                 Vector3 dir = Quaternion.Euler(
                     UnityEngine.Random.Range(-spreadDeg, spreadDeg),
-                    UnityEngine.Random.Range(-spreadDeg, spreadDeg), 0f) * baseDir;
+                    UnityEngine.Random.Range(-spreadDeg, spreadDeg), 0f) * muzzleAimDir;
 
                 var projGo = new GameObject("AC4_Proj");
                 projGo.transform.position = m.position + dir * 1.5f;
                 projGo.transform.rotation = Quaternion.LookRotation(dir);
                 var proj = projGo.AddComponent<AC4Projectile>();
-                float rawDmg = Mathf.Clamp(w.damagePower * 0.42f / Mathf.Sqrt(pellets), 28f, 6500f);
-                float blastR = explosive ? Mathf.Clamp(w.damageRadial * 0.15f + 12f, 12f, 65f) : 0f;
-                proj.InitKinetic(transform, dir * speed, rawDmg, w.damagePen * 0.35f, blastR, tracerCol, explosive, 3.2f, st.part);
+                float rawDmg = explosive
+                    ? Mathf.Clamp(w.damagePower * 0.042f / Mathf.Sqrt(pellets), 45f, 260f)
+                    : Mathf.Clamp(w.damagePower * 0.035f / Mathf.Sqrt(pellets), 8f, st.IsRailgun ? 240f : 95f);
+                float blastR = explosive ? Mathf.Clamp(w.damageRadial * 0.15f + 12f, 12f, 55f) : 0f;
+                proj.InitKinetic(transform, dir * speed, rawDmg, w.damagePen * 0.04f, blastR, tracerCol, explosive, 3.2f, st.part);
             }
 
             AC4SfxBank.PlayCue("se_weapon", w.shootSe > 0 ? w.shootSe : 39, m0.position, 0.85f, UnityEngine.Random.Range(0.95f, 1.05f));
@@ -402,7 +408,7 @@ namespace ArmoredCore4NO
             mGo.transform.position = m.position + initDir * 0.6f;
             mGo.transform.rotation = Quaternion.LookRotation(initDir);
             var mis = mGo.AddComponent<AC4Projectile>();
-            float dmg = Mathf.Clamp(Mathf.Max(w.damagePower, 1800) * 0.55f, 450f, 5200f);
+            float dmg = Mathf.Clamp(Mathf.Max(w.damagePower, 1500) * 0.045f, 65f, 210f);
             float turnRate = Mathf.Clamp((w.bullet?.homing ?? 2.5f) * 48f, 95f, 260f);
             mis.InitMissile(transform, tgt, initDir * spd, spd * 1.35f, turnRate, dmg, 18f, new Color(1f, 0.65f, 0.25f));
 
@@ -430,7 +436,7 @@ namespace ArmoredCore4NO
                 Vector3 center = transform.position + transform.forward * (range * 0.45f) + Vector3.up * 5f;
                 float hitRadius = range * 0.75f;
                 float hitRadiusSqr = hitRadius * hitRadius;
-                float dmg = Mathf.Clamp(Mathf.Max(w.damagePower, 8000) * 0.8f, 1500f, 18000f);
+                float dmg = Mathf.Clamp(Mathf.Max(w.damagePower, 8000) * 0.042f, 240f, 650f);
                 PersistentID dealerId = AC4Session.PlayerUnitId;
                 _unitScratch.Clear();
                 _unitScratch.AddRange(UnitRegistry.allUnits);
@@ -484,8 +490,9 @@ namespace ArmoredCore4NO
             Unit u, float pierce, float blast, float fire, float impact, PersistentID dealerId,
             Vector3? shockwaveOrigin = null, float shockOverpressure = 0f, float shockPower = 0f)
         {
-            if (u == null || u.Networkdisabled || u == AC4Session.PlayerUnit) return;
+            if (u == null || u.Networkdisabled) return;
             if (dealerId.IsValid && u.persistentID == dealerId) return;
+            if (!dealerId.IsValid && u == AC4Session.PlayerUnit) return;
             var targetDmg = ResolveTargetDamageable(u);
             if (targetDmg == null) return;
             if (shockwaveOrigin.HasValue)
@@ -502,7 +509,7 @@ namespace ArmoredCore4NO
             if (dmg != null)
             {
                 var hitUnit = dmg.GetUnit();
-                if (hitUnit != null && (hitUnit == AC4Session.PlayerUnit || (dealerId.IsValid && hitUnit.persistentID == dealerId)))
+                if (hitUnit != null && ((dealerId.IsValid && hitUnit.persistentID == dealerId) || (!dealerId.IsValid && hitUnit == AC4Session.PlayerUnit)))
                     return;
                 if (dmg is UnitPart up && up.hitPoints <= 0f && up.parentUnit != null && !up.parentUnit.disabled)
                 {
@@ -540,16 +547,16 @@ namespace ArmoredCore4NO
         private static readonly RaycastHit[] _projRayHits = new RaycastHit[24];
         private static readonly List<Unit> _blastUnits = new List<Unit>(128);
 
-        public void InitKinetic(Transform owner, Vector3 vel, float dmg, float pen, float blastRadius, Color col, bool explosive, float life = 3.2f, AC4PartDef part = null)
+        public void InitKinetic(Transform owner, Vector3 vel, float dmg, float pen, float blastRadius, Color col, bool explosive, float life = 3.2f, AC4PartDef part = null, PersistentID? ownerUnitIdOverride = null)
         {
-            _owner = owner; _ownerUnitId = AC4Session.PlayerUnitId; _vel = vel; _dmg = dmg; _pen = pen; _blastR = blastRadius; _col = col; _explosive = explosive; _life = life;
+            _owner = owner; _ownerUnitId = ownerUnitIdOverride ?? AC4Session.PlayerUnitId; _vel = vel; _dmg = dmg; _pen = pen; _blastR = blastRadius; _col = col; _explosive = explosive; _life = life;
             _visObj = AC4VfxBank.AttachKineticProjectileVisual(transform, part, col);
             _trailRend = GetComponent<TrailRenderer>();
         }
 
-        public void InitMissile(Transform owner, Unit target, Vector3 vel, float maxSpd, float turnDeg, float dmg, float blastRadius, Color col)
+        public void InitMissile(Transform owner, Unit target, Vector3 vel, float maxSpd, float turnDeg, float dmg, float blastRadius, Color col, PersistentID? ownerUnitIdOverride = null)
         {
-            _owner = owner; _ownerUnitId = AC4Session.PlayerUnitId; _target = target; _vel = vel; _maxSpd = maxSpd; _turnDeg = turnDeg; _dmg = dmg; _blastR = blastRadius; _col = col; _isMissile = true; _explosive = true; _life = 9.0f;
+            _owner = owner; _ownerUnitId = ownerUnitIdOverride ?? AC4Session.PlayerUnitId; _target = target; _vel = vel; _maxSpd = maxSpd; _turnDeg = turnDeg; _dmg = dmg; _blastR = blastRadius; _col = col; _isMissile = true; _explosive = true; _life = 9.0f;
             _visObj = AC4VfxBank.AttachMissileVisual(transform, col, out _trails, out _trailRend);
         }
 
@@ -563,7 +570,7 @@ namespace ArmoredCore4NO
             {
                 if (_target != null && !_target.Networkdisabled)
                 {
-                    Vector3 aim = _target.transform.position + Vector3.up * 1.5f;
+                    Vector3 aim = AC4FCS.GetTargetAimPoint(_target);
                     Vector3 desired = (aim - transform.position).normalized;
                     float spd = Mathf.MoveTowards(_vel.magnitude, _maxSpd, dt * 160f);
                     Vector3 newDir = Vector3.RotateTowards(_vel.normalized, desired, _turnDeg * Mathf.Deg2Rad * dt, 0f);
@@ -616,6 +623,7 @@ namespace ArmoredCore4NO
                 bool hitDirectInSphere = false;
                 if (UnitRegistry.allUnits != null)
                 {
+                    bool isPlayerProj = !_ownerUnitId.IsValid || _ownerUnitId == AC4Session.PlayerUnitId;
                     float blastRSqr = _blastR * _blastR;
                     _blastUnits.Clear();
                     _blastUnits.AddRange(UnitRegistry.allUnits);
@@ -626,7 +634,7 @@ namespace ArmoredCore4NO
                         if (_ownerUnitId.IsValid && u.persistentID == _ownerUnitId) continue;
                         float dSqr = (pos - u.transform.position).sqrMagnitude;
                         if (dSqr > blastRSqr) continue;
-                        if (AC4Session.IsSelfOrAlly(u)) continue;
+                        if (isPlayerProj && AC4Session.IsSelfOrAlly(u)) continue;
                         float d = Mathf.Sqrt(dSqr);
                         if (u == directUnit) hitDirectInSphere = true;
                         float falloff = 1f - (d / _blastR) * 0.7f;

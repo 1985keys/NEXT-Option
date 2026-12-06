@@ -84,9 +84,22 @@ namespace ArmoredCore4NO
         {
             if (AC4Session.IsPiloting && __instance != null && !AC4Session.IsSelfOrAlly(__instance))
             {
-                AC4SaveData.Current.credits += 45000;
+                int reward = __instance.definition != null
+                    ? Mathf.Clamp(Mathf.RoundToInt(__instance.definition.value * 450f), 15000, 120000)
+                    : 35000;
+                AC4SaveData.Current.credits += reward;
                 AC4SaveData.MarkDirty();
             }
+        }
+    }
+
+    [HarmonyPatch(typeof(Unit), "get_NetworkHQ")]
+    internal static class Patch_Unit_NetworkHQ
+    {
+        private static void Postfix(Unit __instance, ref FactionHQ __result)
+        {
+            if (__result == null && __instance is AC4NextUnit nextU && nextU.RecordedHQ != null)
+                __result = nextU.RecordedHQ;
         }
     }
 }

@@ -116,9 +116,9 @@ namespace ArmoredCore4NO
 
             // Bottom-Left: Controls reminder
             GUI.color = new Color(0f, 0.05f, 0.04f, 0.65f);
-            GUI.DrawTexture(new Rect(22, sh - 34, 720, 22), _whiteTex);
+            GUI.DrawTexture(new Rect(22, sh - 34, 800, 22), _whiteTex);
             GUI.color = Color.white;
-            DrawShadowLabel(28, sh - 32, 710, 22, "WASD Move | Space Ascend | Shift QuickBoost | G Boost | B OveredBoost | X AssaultArmor | F8/Home Garage | F9/Ins Exit", _txtSmall);
+            DrawShadowLabel(28, sh - 32, 790, 22, "WASD Move | Space Ascend | Shift QuickBoost | G Boost | B OveredBoost | X AssaultArmor | K Unstuck | F8 Garage | F9 Exit", _txtSmall);
         }
 
         private void DrawShadowLabel(float x, float y, float w, float h, string text, GUIStyle style)

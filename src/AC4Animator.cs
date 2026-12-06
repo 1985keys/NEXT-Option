@@ -433,8 +433,7 @@ namespace ArmoredCore4NO
         private AC4MotionCat _curCat = AC4MotionCat.Idle;
 
         // Smooth chaining & anti-repeat state
-        private float _glidePhaseTime;
-        private float _airPhaseTime;
+        private float _glideDirAngleDeg;
         private float _walkPhaseTime;
         private float _firstStepTimer;
         private float _dashCutbackTimer;
@@ -839,10 +838,14 @@ namespace ArmoredCore4NO
         {
             if (_h == null) return;
 
-            // Advance global continuous phase clocks for seamless 12s glide & walk cycles
-            float glideAnimRate = Mathf.Clamp(2.4f + speedRatio * 0.55f, 2.4f, 3.0f);
-            _glidePhaseTime = Mathf.Repeat(_glidePhaseTime + dt * glideAnimRate, 12f);
-            _airPhaseTime = Mathf.Repeat(_airPhaseTime + dt * 2.25f, 12f);
+            // Smoothly track directional boost-glide angle (ac_2:55 & ac_2:56 are 360-frame 0..360 deg pose wheels!)
+            Vector2 hVel2 = new Vector2(localVel.x, localVel.z);
+            float hSpd = hVel2.magnitude;
+            Vector2 hIn2 = new Vector2(boostInputDir.x, boostInputDir.z);
+            Vector2 glideDir2 = hIn2.sqrMagnitude > 0.04f ? hIn2.normalized
+                              : (hVel2.sqrMagnitude > 0.25f ? hVel2.normalized : Vector2.up);
+            float targetGlideAngle = Mathf.Atan2(glideDir2.x, glideDir2.y) * Mathf.Rad2Deg;
+            _glideDirAngleDeg = Mathf.MoveTowardsAngle(_glideDirAngleDeg, targetGlideAngle, dt * 420f);
             _walkPhaseTime = Mathf.Repeat(_walkPhaseTime + dt * Mathf.Clamp(0.85f + speedRatio * 1.4f, 0.9f, 2.2f), 1.6667f);
 
             // Detect new QuickBoost burst (even same-direction chains like Left -> Left, or Left -> Right!)
@@ -911,10 +914,7 @@ namespace ArmoredCore4NO
             _recoilCoreYaw = Mathf.MoveTowards(_recoilCoreYaw, 0f, dt * ((sustainingR || sustainingL) ? 1.6f : 2.8f));
 
             // Detect dash direction cutback & dash braking
-            Vector2 hVel2 = new Vector2(localVel.x, localVel.z);
-            float hSpd = hVel2.magnitude;
-            Vector2 hIn2 = new Vector2(boostInputDir.x, boostInputDir.z);
-            bool dashingNow = grounded && !overedBoost && !quickBoost && boostActive && boostInputDir.sqrMagnitude > 0.08f && speedRatio > 0.45f;
+            bool dashingNow = grounded && !overedBoost && !quickBoost && boostActive && (boostInputDir.sqrMagnitude > 0.05f || hSpd > 3.5f);
 
             if (dashingNow && hVel2.sqrMagnitude > 4f && hIn2.sqrMagnitude > 0.1f && _dashCutbackCooldown <= 0f)
             {
@@ -1023,8 +1023,8 @@ namespace ArmoredCore4NO
                     targetCat = AC4MotionCat.Dash;
                     targetAp2 = 56;
                     loop = true;
-                    animRate = 2.25f;
-                    startPhase = _airPhaseTime;
+                    animRate = 0f;
+                    startPhase = (Mathf.Repeat(_glideDirAngleDeg, 360f) / 360f) * 12f;
                 }
             }
             else if (hSpd > 8f && Mathf.Abs(yawDeltaDeg) > 105f && boostActive)
@@ -1046,8 +1046,8 @@ namespace ArmoredCore4NO
                 targetCat = AC4MotionCat.Dash;
                 targetAp2 = 55;
                 loop = true;
-                animRate = glideAnimRate;
-                startPhase = _glidePhaseTime;
+                animRate = 0f;
+                startPhase = (Mathf.Repeat(_glideDirAngleDeg, 360f) / 360f) * 12f;
             }
             else if (_dashBrakeTimer > 0f && _dashBrakeAp2 > 0 && hSpd < 15f)
             {
@@ -1072,9 +1072,10 @@ namespace ArmoredCore4NO
             }
             else
             {
-                // Walk state with authentic AC4 First-Step (20f) -> Walk (50f) chaining
+                // Walk state with authentic AC4 First-Step (20f) -> Walk (50f) chaining (skip FirstStep on Quad/Tank banks without ap2:1)
                 Vector2 dirNorm = hVel2.normalized;
-                if (_curCat == AC4MotionCat.Idle || _curCat == AC4MotionCat.Turn || _curCat == AC4MotionCat.Land)
+                bool hasFirstStep = AC4AnimBank.MotionClips.ContainsKey($"{_h.motionBank}:1");
+                if (hasFirstStep && (_curCat == AC4MotionCat.Idle || _curCat == AC4MotionCat.Turn || _curCat == AC4MotionCat.Land))
                 {
                     targetCat = AC4MotionCat.FirstStep;
                     targetAp2 = DirectionToOctantAp2(dirNorm, OctantFirstStep);
@@ -1082,7 +1083,7 @@ namespace ArmoredCore4NO
                     loop = false;
                     animRate = 1.45f;
                 }
-                else if (_curCat == AC4MotionCat.FirstStep && _firstStepTimer > 0f)
+                else if (hasFirstStep && _curCat == AC4MotionCat.FirstStep && _firstStepTimer > 0f)
                 {
                     targetCat = AC4MotionCat.FirstStep;
                     targetAp2 = _curAp2Id;
@@ -1106,11 +1107,39 @@ namespace ArmoredCore4NO
             }
 
             // 2. Advance clip clocks cleanly & blend full-body + AC4 upper-body weapon layers
-            _curTime += dt * animRate;
-            if (_curLoop && _curClip != null && _curClip.Duration > 0.01f)
-                _curTime = Mathf.Repeat(_curTime, _curClip.Duration);
-            else if (!_curLoop && _curClip != null)
-                _curTime = Mathf.Min(_curTime, _curClip.Duration);
+            if (targetCat == AC4MotionCat.Dash && _curClip != null)
+            {
+                _curTime = (Mathf.Repeat(_glideDirAngleDeg, 360f) / 360f) * _curClip.Duration;
+            }
+            else
+            {
+                _curTime += dt * animRate;
+                if (_curLoop && _curClip != null && _curClip.Duration > 0.01f)
+                    _curTime = Mathf.Repeat(_curTime, _curClip.Duration);
+                else if (!_curLoop && _curClip != null)
+                    _curTime = Mathf.Min(_curTime, _curClip.Duration);
+            }
+
+            // Compute actual target aim angles (follow FCS locked target when locked, else camera crosshair)
+            float targetAimPitch = aimPitchDeg;
+            float targetAimYaw = aimYawOffsetDeg;
+            var fcs = AC4Session.PlayerFCS;
+            if (fcs != null && fcs.primaryTarget != null)
+            {
+                Vector3 chestPos = transform.position + Vector3.up * 6f;
+                Vector3 aimPt = fcs.GetAimPoint(chestPos, 900f);
+                Vector3 toAim = aimPt - chestPos;
+                if (toAim.sqrMagnitude > 1f)
+                {
+                    Vector3 localAim = transform.InverseTransformDirection(toAim.normalized);
+                    targetAimYaw = Mathf.Atan2(localAim.x, localAim.z) * Mathf.Rad2Deg;
+                    targetAimPitch = -Mathf.Asin(Mathf.Clamp(localAim.y, -0.99f, 0.99f)) * Mathf.Rad2Deg;
+                }
+            }
+            float coreAimPitch = Mathf.Clamp(targetAimPitch * 0.42f, -26f, 26f);
+            float coreAimYaw = Mathf.Clamp(targetAimYaw * 0.65f, -42f, 42f);
+            float armRemPitch = Mathf.Clamp(targetAimPitch - coreAimPitch, -55f, 55f);
+            float armRemYaw = Mathf.Clamp(targetAimYaw - coreAimYaw, -38f, 38f);
 
             if (_prevClip != null)
             {
@@ -1210,17 +1239,21 @@ namespace ArmoredCore4NO
                     if (bn.Equals("core", StringComparison.OrdinalIgnoreCase))
                     {
                         rot = Quaternion.Euler(
-                            Mathf.Clamp(aimPitchDeg * 0.42f, -24f, 24f) - _recoilCore * 9.5f,
-                            Mathf.Clamp(aimYawOffsetDeg * 0.65f, -38f, 38f) + _recoilCoreYaw * 8.5f,
+                            coreAimPitch - _recoilCore * 9.5f,
+                            coreAimYaw + _recoilCoreYaw * 8.5f,
                             0f) * rot;
                     }
                     else if (bn.Equals("r_kata", StringComparison.OrdinalIgnoreCase))
                     {
-                        rot = ComputeArmKickEuler(_armKindR, _recoilArmR, _shotPhaseR, _sustainFireR, _continuousR, isRight: true, _recoilShoulder) * rot;
+                        float pAim = armRemPitch * Mathf.Max(_aimWeightR, 0.35f);
+                        float yAim = armRemYaw * _aimWeightR;
+                        rot = ComputeArmKickEuler(_armKindR, _recoilArmR, _shotPhaseR, _sustainFireR, _continuousR, isRight: true, _recoilShoulder, pAim, yAim) * rot;
                     }
                     else if (bn.Equals("l_kata", StringComparison.OrdinalIgnoreCase))
                     {
-                        rot = ComputeArmKickEuler(_armKindL, _recoilArmL, _shotPhaseL, _sustainFireL, _continuousL, isRight: false, _recoilShoulder) * rot;
+                        float pAim = armRemPitch * Mathf.Max(_aimWeightL, 0.35f);
+                        float yAim = armRemYaw * _aimWeightL;
+                        rot = ComputeArmKickEuler(_armKindL, _recoilArmL, _shotPhaseL, _sustainFireL, _continuousL, isRight: false, _recoilShoulder, pAim, yAim) * rot;
                     }
                     else if (bn.Equals("r_ude", StringComparison.OrdinalIgnoreCase))
                     {
@@ -1299,9 +1332,8 @@ namespace ArmoredCore4NO
             }
         }
 
-        private Quaternion ComputeArmKickEuler(AC4WeaponAnimKind kind, float recoil, float phase, float sustain, bool continuous, bool isRight, float shoulderRecoil)
+        private static Quaternion ComputeArmKickEuler(AC4WeaponAnimKind kind, float recoil, float phase, float sustain, bool continuous, bool isRight, float shoulderRecoil, float pitchAim, float yawAim)
         {
-            float pitchAim = Mathf.Clamp(aimPitchDeg * 0.50f, -36f, 36f);
             float yawSway = isRight ? (recoil * 6f + shoulderRecoil * 4f) : -(recoil * 6f + shoulderRecoil * 4f);
             float kickPitch;
             if (continuous || kind == AC4WeaponAnimKind.RifleAuto)
@@ -1316,7 +1348,7 @@ namespace ArmoredCore4NO
                                   : kind == AC4WeaponAnimKind.Handgun ? 20f
                                   : 17f);
             }
-            return Quaternion.Euler(pitchAim - kickPitch, yawSway, 0f);
+            return Quaternion.Euler(pitchAim - kickPitch, yawAim + yawSway, 0f);
         }
 
         private static Quaternion ComputeForearmEuler(AC4WeaponAnimKind kind, float recoil, float phase, float sustain, bool continuous)

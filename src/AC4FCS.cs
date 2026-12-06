@@ -83,11 +83,26 @@ namespace ArmoredCore4NO
             }
         }
 
+        public static Vector3 GetTargetAimPoint(Unit u)
+        {
+            if (u == null) return Vector3.zero;
+            if (u.rb != null) return u.rb.worldCenterOfMass;
+            if (u.partLookup != null)
+            {
+                for (int i = 0; i < u.partLookup.Count; i++)
+                {
+                    var p = u.partLookup[i];
+                    if (p != null && p.hitPoints > 0f) return p.transform.position;
+                }
+            }
+            return u.transform.position + Vector3.up * Mathf.Clamp(u.maxRadius * 0.35f, 1.0f, 4.5f);
+        }
+
         public Vector3 GetAimPoint(Vector3 muzzlePos, float projectileSpeed)
         {
             if (primaryTarget != null)
             {
-                Vector3 tgtPos = primaryTarget.transform.position + Vector3.up * 1.5f;
+                Vector3 tgtPos = GetTargetAimPoint(primaryTarget);
                 Vector3 tgtVel = Vector3.zero;
                 if (primaryTarget.rb != null) tgtVel = primaryTarget.rb.velocity;
                 float t = Mathf.Clamp(Vector3.Distance(muzzlePos, tgtPos) / Mathf.Max(60f, projectileSpeed), 0f, 3.0f);

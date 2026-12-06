@@ -96,6 +96,9 @@ namespace ArmoredCore4NO
             string key = $"{motionBank}:{ap2Id}";
             if (MotionClips.TryGetValue(key, out var c)) return c;
             // For non-standard legs (Quad / RevJoint / Tank), map missing clips within the SAME bank before crossing to ac_2!
+            if ((ap2Id == 1 || ap2Id == 3 || ap2Id == 5 || ap2Id == 7 || ap2Id == 9 || ap2Id == 11 || ap2Id == 13 || ap2Id == 15)
+                && MotionClips.TryGetValue($"{motionBank}:{ap2Id + 1}", out var walkSame))
+                return walkSame;
             if (ap2Id >= 131 && ap2Id <= 134 && MotionClips.TryGetValue($"{motionBank}:56", out var m56)) return m56;
             if ((ap2Id == 17 || ap2Id == 18 || ap2Id == 39 || ap2Id == 44) && MotionClips.TryGetValue($"{motionBank}:55", out var m55)) return m55;
             if ((ap2Id == 62 || ap2Id == 64 || ap2Id == 65) && MotionClips.TryGetValue($"{motionBank}:63", out var m63)) return m63;

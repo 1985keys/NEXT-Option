@@ -89,6 +89,7 @@ namespace ArmoredCore4NO
                 obToggle = Input.GetKeyDown(KeyCode.B);
                 aaTrigger = Input.GetKeyDown(KeyCode.X);
                 toggleBoost = Input.GetKeyDown(KeyCode.G);
+                if (Input.GetKeyDown(KeyCode.K)) Unstuck();
             }
 
             if (toggleBoost) boostActive = !boostActive;
@@ -328,11 +329,48 @@ namespace ArmoredCore4NO
                 float dist = Vector3.Distance(center, u.transform.position);
                 if (dist > radius) continue;
                 float falloff = 1f - (dist / radius) * 0.65f;
+                float aaDmg = Mathf.Clamp(power * 0.06f * falloff, 140f, 480f);
                 AC4Weapons.ApplyUnitAreaDamage(
-                    u, 0f, power * falloff, power * 0.35f, power * 0.4f, dealerId,
-                    center, 180f * falloff, power * falloff);
+                    u, 0f, aaDmg, aaDmg * 0.35f, aaDmg * 0.4f, dealerId,
+                    center, 180f * falloff, aaDmg);
             }
             _aaUnits.Clear();
+        }
+
+        public void Unstuck()
+        {
+            Vector3 p = transform.position;
+            float highSurface = FindSurfaceY(p, 42f);
+            Vector3 candidate = new Vector3(p.x, Mathf.Max(p.y + 4.5f, highSurface + 0.5f), p.z);
+
+            float bodyH = Mathf.Clamp(_h != null ? _h.totalHeight : 10.5f, 7f, 16f);
+            float rad = 2.0f;
+            for (int tries = 0; tries < 8; tries++)
+            {
+                int ov = Physics.OverlapCapsuleNonAlloc(
+                    candidate + Vector3.up * (rad + 1.0f),
+                    candidate + Vector3.up * (bodyH - rad),
+                    rad, _overlapCols, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+                bool blocked = false;
+                for (int i = 0; i < ov; i++)
+                {
+                    if (_overlapCols[i] != null && !_overlapCols[i].transform.IsChildOf(transform))
+                    {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (!blocked) break;
+                candidate.y += 4.0f;
+            }
+
+            transform.position = candidate;
+            velocity = Vector3.zero;
+            isGrounded = false;
+            _wasGrounded = false;
+            Physics.SyncTransforms();
+            AC4SfxBank.PlayCue("se_booster", 3, candidate, 0.7f);
+            AC4Session.SetToast("UNSTUCK: Repositioned to clear space", 2.5f);
         }
 
         private float FindSurfaceY(Vector3 pos, float stepUpHeight = 2.0f)
@@ -358,8 +396,8 @@ namespace ArmoredCore4NO
             Vector3 move = vel * dt;
 
             float bodyH = Mathf.Clamp(_h != null ? _h.totalHeight : 10.5f, 7f, 16f);
-            float rad = 2.05f;
-            float botOff = 1.15f + rad;
+            float rad = 1.95f;
+            float botOff = 2.15f + rad; // 2.15m clearance lets AC glide/step over low bridge guardrails while blocking walls/buildings
             float topOff = Mathf.Max(botOff + 0.6f, bodyH - rad);
 
             if (move.sqrMagnitude > 1e-8f)
@@ -468,7 +506,10 @@ namespace ArmoredCore4NO
                 {
                     var bc = _h.hitboxes[i];
                     if (bc == null || !bc.enabled) continue;
-                    if (bc.gameObject.name.IndexOf("asi", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                    string bname = bc.gameObject.name;
+                    if (!string.Equals(bname, "head", StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(bname, "core", StringComparison.OrdinalIgnoreCase))
+                        continue; // Keep leg hitboxes for combat damage only so feet/knees never snag on bridge guardrails!
 
                     Vector3 worldCenter = bc.transform.TransformPoint(bc.center);
                     Vector3 halfExtents = Vector3.Scale(bc.size * 0.5f, bc.transform.lossyScale);
