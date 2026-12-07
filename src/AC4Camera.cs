@@ -6,7 +6,7 @@ namespace ArmoredCore4NO
     public static class AC4Camera
     {
         public static bool Active => (AC4Session.IsPiloting && AC4Session.PlayerNext != null)
-            || (AC4GarageUI.IsOpen && AC4GarageLogic.PreviewRoot != null);
+            || (AC4GarageUI.IsOpen && AC4GarageLogic.PreviewRoot != null && !AC4GarageLogic.UseStudioRenderTexture);
         public static Camera MainCam => (CameraStateManager.i != null && CameraStateManager.i.mainCamera != null)
             ? CameraStateManager.i.mainCamera
             : Camera.main;
@@ -16,10 +16,28 @@ namespace ArmoredCore4NO
         private static float _curFov = 62f;
         private static readonly RaycastHit[] _camHits = new RaycastHit[32];
 
+        private static bool _hasSavedMenuCam;
+        private static Vector3 _savedMenuCamPos;
+        private static Quaternion _savedMenuCamRot;
+        private static float _savedMenuCamFov;
+
         public static void Reset(float initialYaw)
         {
             YawDeg = initialYaw;
             PitchDeg = 6f;
+        }
+
+        public static void RestoreMenuCamera()
+        {
+            if (!_hasSavedMenuCam) return;
+            var cam = MainCam;
+            if (cam != null)
+            {
+                cam.transform.position = _savedMenuCamPos;
+                cam.transform.rotation = _savedMenuCamRot;
+                cam.fieldOfView = _savedMenuCamFov;
+            }
+            _hasSavedMenuCam = false;
         }
 
         public static void UpdateCamera()
@@ -31,15 +49,22 @@ namespace ArmoredCore4NO
 
             if (AC4GarageUI.IsOpen && AC4GarageLogic.PreviewRoot != null)
             {
-                // Completely stationary showroom camera looking at fixed turntable StagePos (zero feedback loop!)
-                if (GameManager.gameState == GameState.Menu || GameManager.gameState == GameState.Uninitialized)
-                    return;
+                // Completely stationary showroom camera looking at fixed turntable StagePos (supports both In-Game & Main Menu)
+                if ((GameManager.gameState == GameState.Menu || GameManager.gameState == GameState.Uninitialized) && !_hasSavedMenuCam)
+                {
+                    _savedMenuCamPos = cam.transform.position;
+                    _savedMenuCamRot = cam.transform.rotation;
+                    _savedMenuCamFov = cam.fieldOfView;
+                    _hasSavedMenuCam = true;
+                }
 
                 Quaternion stageRot = Quaternion.Euler(0f, AC4GarageLogic.StageYaw, 0f);
                 Vector3 focusG = AC4GarageLogic.StagePos + Vector3.up * 5.6f;
-                Vector3 posG = focusG - stageRot * Vector3.forward * 15.5f + stageRot * Vector3.right * 3.8f + Vector3.up * 1.4f;
+                float dist = Mathf.Clamp(15.5f + AC4GarageLogic.PreviewZoom, 9.5f, 25f);
+                Vector3 posG = focusG - stageRot * Vector3.forward * dist + stageRot * Vector3.right * 3.8f + Vector3.up * 1.4f;
                 cam.transform.position = posG;
                 cam.transform.LookAt(focusG - stageRot * Vector3.right * 3.2f);
+                cam.fieldOfView = 55f;
                 return;
             }
             if (next == null) return;
@@ -58,14 +83,14 @@ namespace ArmoredCore4NO
             Quaternion orbitRot = Quaternion.Euler(PitchDeg, YawDeg, 0f);
             Vector3 focus = next.transform.position + Vector3.up * 7.8f;
 
-            // AC4 dynamic camera distance + FOV kick during QB / OB
-            float targetFov = motor != null && motor.isOveredBoosting ? 84f
-                            : motor != null && motor.isQuickBoosting ? 72f
+            // AC4 dynamic camera distance + subtle FOV kick during QB / OB (avoid extreme 84deg fish-eye & keep crosshair parallel to aim ray!)
+            float targetFov = motor != null && motor.isOveredBoosting ? 72f
+                            : motor != null && motor.isQuickBoosting ? 68f
                             : 62f;
             _curFov = Mathf.Lerp(_curFov, targetFov, Time.deltaTime * 8f);
             cam.fieldOfView = _curFov;
 
-            Vector3 desiredOffset = orbitRot * new Vector3(2.4f, 1.6f, -19.5f);
+            Vector3 desiredOffset = orbitRot * new Vector3(2.2f, 1.4f, -18.5f);
             Vector3 desiredPos = focus + desiredOffset;
 
             Vector3 camDir = desiredPos - focus;
@@ -91,7 +116,8 @@ namespace ArmoredCore4NO
             }
 
             cam.transform.position = desiredPos;
-            cam.transform.LookAt(focus + orbitRot * new Vector3(0f, 0.4f, 18f));
+            // Look parallel down the aim line (converge at far range instead of 18m) so screen reticle aligns true at every distance
+            cam.transform.LookAt(desiredPos + orbitRot * (Vector3.forward * 1200f));
         }
     }
 

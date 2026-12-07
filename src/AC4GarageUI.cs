@@ -1,12 +1,14 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+using UnityEngine.EventSystems;
 
 namespace ArmoredCore4NO
 {
     public class AC4GarageUI : MonoBehaviour
     {
         public static bool IsOpen { get; private set; }
+        private static bool _loggedGuiErr;
 
         private int _tabIdx; // 0=Assembly, 1=Schematics(75), 2=Paint/Palettes, 3=FRS Tuning, 4=Stabilizers
         private int _selectedSlotIdx;
@@ -52,6 +54,36 @@ namespace ArmoredCore4NO
         };
 
         private int _selStabIdx;
+        private static EventSystem _pausedEventSystem;
+
+        private static void SetMenuEventSystemEnabled(bool enabled)
+        {
+            if (!enabled)
+            {
+                if (_pausedEventSystem == null && EventSystem.current != null && EventSystem.current.enabled)
+                {
+                    _pausedEventSystem = EventSystem.current;
+                    _pausedEventSystem.enabled = false;
+                }
+            }
+            else if (_pausedEventSystem != null)
+            {
+                _pausedEventSystem.enabled = true;
+                _pausedEventSystem = null;
+            }
+        }
+
+        public static void CloseWithoutRebuild()
+        {
+            if (!IsOpen) return;
+            IsOpen = false;
+            AC4GarageLogic.DestroyPreview();
+            AC4Camera.RestoreMenuCamera();
+            SetMenuEventSystemEnabled(true);
+            if (AC4Session.PlayerNext != null)
+                AC4Session.PlayerNext.SetActive(true);
+            AC4Session.SyncFlightControlsAndCursor();
+        }
 
         public static void Toggle()
         {
@@ -59,11 +91,16 @@ namespace ArmoredCore4NO
             if (IsOpen)
             {
                 AC4GarageLogic.EnsurePreview();
+                if (GameManager.gameState == GameState.Menu || GameManager.gameState == GameState.Uninitialized)
+                    SetMenuEventSystemEnabled(false);
                 if (AC4Session.PlayerNext != null) AC4Session.PlayerNext.SetActive(false);
+                AC4Plugin.Log?.LogInfo($"AC4GarageUI opened (state={GameManager.gameState}, studioRT={AC4GarageLogic.UseStudioRenderTexture})");
             }
             else
             {
                 AC4GarageLogic.DestroyPreview();
+                AC4Camera.RestoreMenuCamera();
+                SetMenuEventSystemEnabled(true);
                 if (AC4Session.PlayerNext != null)
                 {
                     AC4Session.PlayerNext.SetActive(true);
@@ -91,6 +128,37 @@ namespace ArmoredCore4NO
             if (!IsOpen) return;
 
             GUI.depth = -60;
+
+            // Dedicated 3D Studio Hangar Viewport on the right half when in Main Menu / off-mission
+            if (AC4GarageLogic.UseStudioRenderTexture && Screen.width > 820)
+            {
+                Rect studioRect = new Rect(726, 18, Screen.width - 744, Screen.height - 36);
+                AC4GarageLogic.EnsureStudioCameraSize((int)studioRect.width, (int)studioRect.height);
+
+                GUI.color = new Color(0.02f, 0.04f, 0.05f, 0.96f);
+                GUI.DrawTexture(studioRect, Texture2D.whiteTexture);
+                GUI.color = Color.white;
+
+                var rt = AC4GarageLogic.StudioRenderTexture;
+                if (rt != null && rt.IsCreated())
+                    GUI.DrawTexture(studioRect, rt, ScaleMode.StretchToFill, alphaBlend: false);
+
+                GUI.backgroundColor = new Color(0.18f, 0.35f, 0.30f, 1f);
+                GUI.Box(studioRect, "");
+                GUI.backgroundColor = Color.white;
+
+                GUI.Label(new Rect(studioRect.x + 14, studioRect.y + 10, studioRect.width - 28, 26),
+                    $"<b><size=14>HANGAR PREVIEW  //  {(AC4SaveData.Current?.activeLoadout?.name ?? "NEXT")}</size></b>");
+
+                float botY = studioRect.yMax - 34f;
+                GUI.Label(new Rect(studioRect.x + 14, botY + 5f, 360f, 24f),
+                    "LMB / RMB DRAG: ROTATE   |   SCROLL: ZOOM");
+                if (GUI.Button(new Rect(studioRect.xMax - 220f, botY, 102f, 24f), AC4GarageLogic.PauseSpin ? "RESUME SPIN" : "PAUSE SPIN"))
+                    AC4GarageLogic.PauseSpin = !AC4GarageLogic.PauseSpin;
+                if (GUI.Button(new Rect(studioRect.xMax - 110f, botY, 96f, 24f), "RESET VIEW"))
+                    AC4GarageLogic.ResetPreviewView();
+            }
+
             GUI.color = new Color(0.03f, 0.06f, 0.05f, 0.94f);
             GUI.DrawTexture(new Rect(18, 18, 700, Screen.height - 36), Texture2D.whiteTexture);
             GUI.color = Color.white;
@@ -98,49 +166,96 @@ namespace ArmoredCore4NO
             GUI.Box(new Rect(18, 18, 700, Screen.height - 36), "");
             GUI.backgroundColor = Color.white;
             GUILayout.BeginArea(new Rect(28, 26, 680, Screen.height - 52));
-
-            GUILayout.BeginHorizontal();
-            GUILayout.Label($"<b><size=17>ARMORED CORE 4  //  NEXT GARAGE</size></b>  |  COAM: {AC4SaveData.Current.credits:N0}");
-            GUILayout.FlexibleSpace();
-            bool freeBuild = AC4SaveData.Current.unlockAllParts;
-            GUI.backgroundColor = freeBuild ? new Color(0.35f, 0.85f, 0.65f) : Color.white;
-            if (GUILayout.Button(freeBuild ? "FREE BUILD: ON" : "FREE BUILD: OFF", GUILayout.Width(120), GUILayout.Height(26)))
+            try
             {
-                AC4SaveData.Current.unlockAllParts = !freeBuild;
-                AC4SaveData.Save();
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"<b><size=17>ARMORED CORE 4  //  NEXT GARAGE</size></b>  |  COAM: {AC4SaveData.Current.credits:N0}");
+                GUILayout.FlexibleSpace();
+                bool freeBuild = AC4SaveData.Current.unlockAllParts;
+                GUI.backgroundColor = freeBuild ? new Color(0.35f, 0.85f, 0.65f) : Color.white;
+                if (GUILayout.Button(freeBuild ? "FREE BUILD: ON" : "FREE BUILD: OFF", GUILayout.Width(116), GUILayout.Height(26)))
+                {
+                    AC4SaveData.Current.unlockAllParts = !freeBuild;
+                    AC4SaveData.Save();
+                }
+                GUI.backgroundColor = Color.white;
+                if (AC4Session.PlayerMotor != null && GUILayout.Button("UNSTUCK [K]", GUILayout.Width(96), GUILayout.Height(26)))
+                {
+                    AC4Session.PlayerMotor.Unstuck();
+                }
+                if (GameManager.gameState != GameState.Menu && GameManager.gameState != GameState.Uninitialized
+                    && GUILayout.Button("TEST DEPLOY [Shift+8]", GUILayout.Width(156), GUILayout.Height(26)))
+                {
+                    Toggle();
+                    if (!AC4Session.IsPiloting) AC4Session.ToggleDeployOrBoard();
+                }
+                if (GUILayout.Button("CLOSE [Shift+7]", GUILayout.Width(116), GUILayout.Height(26)))
+                    Toggle();
+                GUILayout.EndHorizontal();
+
+                // Row 2: Mech Name Editor & Engagement Difficulty selector
+                GUILayout.BeginHorizontal();
+                GUILayout.Label("NEXT NAME:", GUILayout.Width(78));
+                var activeLo = AC4SaveData.Current.activeLoadout;
+                string curName = activeLo.name ?? "NEXT";
+                string editedName = GUILayout.TextField(curName, 28, GUILayout.Width(205), GUILayout.Height(22));
+                if (!string.Equals(editedName, curName, StringComparison.Ordinal))
+                {
+                    activeLo.name = editedName;
+                    AC4SaveData.MarkDirty();
+                }
+                GUILayout.Space(12);
+                GUILayout.Label("ENEMY AI:", GUILayout.Width(66));
+                AC4Difficulty curDiff = AC4SaveData.Current.difficulty;
+                AC4Difficulty[] diffs = { AC4Difficulty.Easy, AC4Difficulty.Normal, AC4Difficulty.Hard, AC4Difficulty.Raven };
+                for (int d = 0; d < diffs.Length; d++)
+                {
+                    var diff = diffs[d];
+                    bool sel = curDiff == diff;
+                    GUI.backgroundColor = sel
+                        ? (diff == AC4Difficulty.Raven ? new Color(1f, 0.35f, 0.3f)
+                         : diff == AC4Difficulty.Hard ? new Color(1f, 0.72f, 0.25f)
+                         : diff == AC4Difficulty.Normal ? new Color(0.3f, 0.88f, 0.62f)
+                         : new Color(0.38f, 0.82f, 1f))
+                        : Color.white;
+                    if (GUILayout.Button(diff.ToString().ToUpperInvariant(), GUILayout.Width(64), GUILayout.Height(22)))
+                    {
+                        AC4SaveData.Current.difficulty = diff;
+                        AC4SaveData.Save();
+                    }
+                }
+                GUI.backgroundColor = Color.white;
+                GUILayout.EndHorizontal();
+
+                GUILayout.Space(6);
+                int pCnt = AC4Catalog.Data?.presets?.Count ?? 74;
+                string[] tabs = { "ASSEMBLY", $"SCHEMATICS ({pCnt})", "PAINT & CAMO", "FRS TUNING", "STABILIZERS" };
+                _tabIdx = GUILayout.Toolbar(_tabIdx, tabs, GUILayout.Height(28));
+                GUILayout.Space(6);
+
+                var specs = AC4Catalog.ComputeSpecs(AC4SaveData.Current.activeLoadout);
+
+                if (_tabIdx == 0) DrawAssemblyTab(specs);
+                else if (_tabIdx == 1) DrawSchematicsTab();
+                else if (_tabIdx == 2) DrawPaintTab();
+                else if (_tabIdx == 3) DrawTuningTab();
+                else DrawStabilizersTab();
+
+                GUILayout.Space(6);
+                DrawFooterSpecs(specs);
             }
-            GUI.backgroundColor = Color.white;
-            if (AC4Session.PlayerMotor != null && GUILayout.Button("UNSTUCK [K]", GUILayout.Width(100), GUILayout.Height(26)))
+            catch (Exception ex)
             {
-                AC4Session.PlayerMotor.Unstuck();
+                if (!_loggedGuiErr)
+                {
+                    _loggedGuiErr = true;
+                    AC4Plugin.Log?.LogError($"AC4GarageUI.OnGUI error: {ex}");
+                }
             }
-            if (GUILayout.Button("TEST DEPLOY [F9/Ins]", GUILayout.Width(155), GUILayout.Height(26)))
+            finally
             {
-                Toggle();
-                if (!AC4Session.IsPiloting) AC4Session.ToggleDeployOrBoard();
+                GUILayout.EndArea();
             }
-            if (GUILayout.Button("CLOSE [F8/Home]", GUILayout.Width(120), GUILayout.Height(26)))
-                Toggle();
-            GUILayout.EndHorizontal();
-
-            GUILayout.Space(6);
-            int pCnt = AC4Catalog.Data?.presets?.Count ?? 74;
-            string[] tabs = { "ASSEMBLY", $"SCHEMATICS ({pCnt})", "PAINT & CAMO", "FRS TUNING", "STABILIZERS" };
-            _tabIdx = GUILayout.Toolbar(_tabIdx, tabs, GUILayout.Height(28));
-            GUILayout.Space(6);
-
-            var specs = AC4Catalog.ComputeSpecs(AC4SaveData.Current.activeLoadout);
-
-            if (_tabIdx == 0) DrawAssemblyTab(specs);
-            else if (_tabIdx == 1) DrawSchematicsTab();
-            else if (_tabIdx == 2) DrawPaintTab();
-            else if (_tabIdx == 3) DrawTuningTab();
-            else DrawStabilizersTab();
-
-            GUILayout.Space(6);
-            DrawFooterSpecs(specs);
-
-            GUILayout.EndArea();
         }
 
         private void DrawAssemblyTab(AC4Specs specs)
@@ -167,7 +282,7 @@ namespace ArmoredCore4NO
             GUILayout.BeginVertical();
             var curSlot = _asmSlots[_selectedSlotIdx];
             var parts = AC4Catalog.GetParts(curSlot.cat);
-            _partScroll = GUILayout.BeginScrollView(_partScroll, GUILayout.Height(Screen.height - 255));
+            _partScroll = GUILayout.BeginScrollView(_partScroll, GUILayout.Height(Screen.height - 295));
             if (curSlot.cat == "arm_unit" || curSlot.cat == "back_unit" || curSlot.cat == "shoulder")
             {
                 if (GUILayout.Button("-- UNEQUIP / EMPTY --", GUILayout.Height(24)))
@@ -206,19 +321,64 @@ namespace ArmoredCore4NO
         private void DrawSchematicsTab()
         {
             var presets = AC4Catalog.Data?.presets;
-            if (presets == null) return;
-            _presetScroll = GUILayout.BeginScrollView(_presetScroll, GUILayout.Height(Screen.height - 245));
-            foreach (var pr in presets)
+            var bps = AC4SaveData.Current.customBlueprints;
+
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"<b>CUSTOM BLUEPRINTS ({bps.Count})</b>");
+            GUILayout.FlexibleSpace();
+            GUI.backgroundColor = new Color(0.32f, 0.88f, 0.62f);
+            if (GUILayout.Button("SAVE CURRENT AS BLUEPRINT", GUILayout.Width(210), GUILayout.Height(24)))
             {
-                int cost = AC4SaveData.ComputePresetMissingCost(pr);
-                string costStr = cost <= 0 ? "OWNED" : $"{cost:N0} COAM";
-                string tag = pr.rank > 0 ? $"[RANK {pr.rank}] {pr.pilot} // {pr.name} ({pr.org})  [{costStr}]" : $"[SCHEMATIC] {pr.name} ({pr.pilot})  [{costStr}]";
-                if (GUILayout.Button(tag, GUILayout.Height(30)))
+                var snap = AC4SaveData.CloneLoadout(AC4SaveData.Current.activeLoadout);
+                if (string.IsNullOrWhiteSpace(snap.name)) snap.name = $"NEXT-{bps.Count + 1}";
+                bps.Add(snap);
+                AC4SaveData.Save();
+                AC4SfxBank.Play2D("se_menu", 1, 0.7f);
+                AC4Session.SetToast($"Saved Blueprint: {snap.name}", 2.2f);
+            }
+            GUI.backgroundColor = Color.white;
+            GUILayout.EndHorizontal();
+
+            _presetScroll = GUILayout.BeginScrollView(_presetScroll, GUILayout.Height(Screen.height - 320));
+            for (int i = bps.Count - 1; i >= 0; i--)
+            {
+                var bp = bps[i];
+                if (bp == null) continue;
+                GUILayout.BeginHorizontal();
+                GUI.backgroundColor = new Color(0.28f, 0.72f, 0.92f);
+                if (GUILayout.Button($"[CUSTOM] {bp.name}", GUILayout.Height(28)))
                 {
-                    if (AC4SaveData.TryBuyAndEquipPreset(pr))
+                    AC4SaveData.Current.activeLoadout = AC4SaveData.CloneLoadout(bp);
+                    AC4SaveData.Save();
+                    AC4GarageLogic.RefreshPreview();
+                    AC4SfxBank.Play2D("se_menu", 1, 0.7f);
+                }
+                GUI.backgroundColor = new Color(0.88f, 0.35f, 0.32f);
+                if (GUILayout.Button("DEL", GUILayout.Width(48), GUILayout.Height(28)))
+                {
+                    bps.RemoveAt(i);
+                    AC4SaveData.Save();
+                }
+                GUI.backgroundColor = Color.white;
+                GUILayout.EndHorizontal();
+            }
+
+            GUILayout.Space(6);
+            GUILayout.Label("<b>OFFICIAL AC4 SCHEMATICS:</b>");
+            if (presets != null)
+            {
+                foreach (var pr in presets)
+                {
+                    int cost = AC4SaveData.ComputePresetMissingCost(pr);
+                    string costStr = cost <= 0 ? "OWNED" : $"{cost:N0} COAM";
+                    string tag = pr.rank > 0 ? $"[RANK {pr.rank}] {pr.pilot} // {pr.name} ({pr.org})  [{costStr}]" : $"[SCHEMATIC] {pr.name} ({pr.pilot})  [{costStr}]";
+                    if (GUILayout.Button(tag, GUILayout.Height(28)))
                     {
-                        AC4GarageLogic.RefreshPreview();
-                        AC4SfxBank.Play2D("se_menu", 1, 0.7f);
+                        if (AC4SaveData.TryBuyAndEquipPreset(pr))
+                        {
+                            AC4GarageLogic.RefreshPreview();
+                            AC4SfxBank.Play2D("se_menu", 1, 0.7f);
+                        }
                     }
                 }
             }
@@ -306,14 +466,47 @@ namespace ArmoredCore4NO
         private void DrawStabilizersTab()
         {
             var lo = AC4SaveData.Current.activeLoadout;
+            var sp = AC4Catalog.ComputeSpecs(lo);
+
+            // Live 2D Center of Gravity (CoG) Visualizer Banner
+            GUILayout.BeginHorizontal(GUI.skin.box);
+            Rect cogBox = GUILayoutUtility.GetRect(92f, 92f, GUILayout.Width(92f), GUILayout.Height(92f));
+            GUI.color = new Color(0.05f, 0.08f, 0.07f, 0.95f);
+            GUI.DrawTexture(cogBox, Texture2D.whiteTexture);
+            float midX = cogBox.x + cogBox.width * 0.5f;
+            float midY = cogBox.y + cogBox.height * 0.5f;
+            GUI.color = new Color(0.25f, 0.55f, 0.45f, 0.65f);
+            GUI.DrawTexture(new Rect(cogBox.x + 4f, midY - 0.5f, cogBox.width - 8f, 1f), Texture2D.whiteTexture);
+            GUI.DrawTexture(new Rect(midX - 0.5f, cogBox.y + 4f, 1f, cogBox.height - 8f), Texture2D.whiteTexture);
+            float rawDotX = midX + Mathf.Clamp(sp.cogRawX / 100f, -1f, 1f) * 38f;
+            float rawDotY = midY - Mathf.Clamp(sp.cogRawZ / 100f, -1f, 1f) * 38f;
+            GUI.color = new Color(1f, 0.68f, 0.22f, 0.65f);
+            GUI.DrawTexture(new Rect(rawDotX - 3f, rawDotY - 3f, 6f, 6f), Texture2D.whiteTexture);
+            float finDotX = midX + Mathf.Clamp(sp.cogX / 100f, -1f, 1f) * 38f;
+            float finDotY = midY - Mathf.Clamp(sp.cogZ / 100f, -1f, 1f) * 38f;
+            GUI.color = sp.stabilityFactor >= 0.90f ? new Color(0.32f, 1f, 0.62f, 1f) : new Color(1f, 0.35f, 0.3f, 1f);
+            GUI.DrawTexture(new Rect(finDotX - 4f, finDotY - 4f, 8f, 8f), Texture2D.whiteTexture);
+            GUI.color = Color.white;
+
+            GUILayout.BeginVertical();
+            GUILayout.Label($"<b>CENTER OF GRAVITY (CoG) &amp; STABILITY</b>");
+            GUILayout.Label($"Balanced CoG: X={sp.cogX:+0.0;-0.0;0.0} (L/R)   Z={sp.cogZ:+0.0;-0.0;0.0} (Aft/Fore)   |   Offset: {sp.cogOffset:F1}");
+            GUILayout.Label($"Raw Chassis CoG: X={sp.cogRawX:+0.0;-0.0;0.0}, Z={sp.cogRawZ:+0.0;-0.0;0.0}   |   Stability: {sp.stabilityFactor * 100f:F0}%   |   Stab WT: {sp.stabilizerWeight}");
+            GUILayout.Label("<size=10>Equip L/R or Fore/Aft Stabilizers to pull the bright CoG dot back onto the center crosshairs.</size>");
+            GUILayout.EndVertical();
+            GUILayout.EndHorizontal();
+
             GUILayout.BeginHorizontal();
-            GUILayout.BeginVertical(GUILayout.Width(185));
+            GUILayout.BeginVertical(GUILayout.Width(205));
             for (int i = 0; i < _stabSlots.Length; i++)
             {
                 GUI.backgroundColor = (i == _selStabIdx) ? new Color(0.3f, 0.85f, 0.65f) : Color.white;
                 lo.stabilizers.TryGetValue(_stabSlots[i].key, out int curId);
                 var p = AC4Catalog.GetPart(_stabSlots[i].cat, curId);
-                if (GUILayout.Button($"{_stabSlots[i].label}: {(p != null ? p.name : "NONE")}", GUILayout.Height(24)))
+                string dInfo = "";
+                if (p != null && AC4Catalog.GetStabilizerContribution(_stabSlots[i].key, p, out float sx, out float sz))
+                    dInfo = $" ({sx:+0;-0;0},{sz:+0;-0;0})";
+                if (GUILayout.Button($"{_stabSlots[i].label}: {(p != null ? p.name + dInfo : "NONE")}", GUILayout.Height(22)))
                     _selStabIdx = i;
             }
             GUI.backgroundColor = Color.white;
@@ -322,7 +515,7 @@ namespace ArmoredCore4NO
             GUILayout.BeginVertical();
             var s = _stabSlots[_selStabIdx];
             var list = AC4Catalog.GetParts(s.cat);
-            _stabScroll = GUILayout.BeginScrollView(_stabScroll, GUILayout.Height(Screen.height - 255));
+            _stabScroll = GUILayout.BeginScrollView(_stabScroll, GUILayout.Height(Screen.height - 390));
             if (GUILayout.Button("-- NONE --", GUILayout.Height(24)))
             {
                 lo.stabilizers[s.key] = 0; AC4SaveData.Save(); AC4GarageLogic.RefreshPreview();
@@ -331,7 +524,8 @@ namespace ArmoredCore4NO
             {
                 bool owned = AC4SaveData.IsOwned(p.category, p.id);
                 string tag = owned ? "[OWNED]" : $"[BUY: {p.price:N0}]";
-                if (GUILayout.Button($"{p.name}  {tag} (WT:{p.weight})", GUILayout.Height(26)))
+                AC4Catalog.GetStabilizerContribution(s.key, p, out float dx, out float dz);
+                if (GUILayout.Button($"{p.name}  {tag} (WT:{p.weight}  dX:{dx:+0.0;-0.0;0.0}  dZ:{dz:+0.0;-0.0;0.0})", GUILayout.Height(26)))
                     AC4GarageLogic.EquipPart(p, s.variant);
             }
             GUILayout.EndScrollView();
@@ -342,8 +536,10 @@ namespace ArmoredCore4NO
         private void DrawFooterSpecs(AC4Specs sp)
         {
             GUILayout.Box(
-                $"AP: {sp.totalAP}   |   WT: {sp.totalWeight}/{sp.maxPayload}{(sp.overweight ? " [OVERWEIGHT]" : "")}   |   " +
-                $"EN REC: {sp.enRecovery} / CAP: {sp.enCapacity}   |   PA: {sp.paMax:F0}   |   MAX SPD: {sp.maxMoveSpeed * 3.6f:F0} km/h");
+                $"AP: {sp.totalAP}  |  WT: {sp.totalWeight}/{sp.maxPayload} (STAB {sp.stabilizerWeight}){(sp.overweight ? " [OVERWEIGHT]" : "")}  |  " +
+                $"EN LOAD: {sp.totalEnDrain}/{sp.enOutput} ({sp.enLoadRatio * 100f:F0}%)  REC: {sp.enRecovery}{(sp.enDeficit ? " [EN DEFICIT]" : "")}\n" +
+                $"CoG: ({sp.cogX:+0;-0;0}, {sp.cogZ:+0;-0;0})  STAB: {sp.stabilityFactor * 100f:F0}%  |  PA: {sp.paMax:F0}  |  " +
+                $"CRUISE: {sp.maxMoveSpeed * 3.6f:F0} km/h  |  OB CAP: {sp.obMaxSpeed * 3.6f:F0} km/h (M {sp.obMaxSpeed / 340.3f:F2})");
         }
 
         private int GetCurrentSlotPartId(AC4Loadout lo, string cat, int variant)

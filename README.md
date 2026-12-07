@@ -1,24 +1,33 @@
-# ArmoredCore4NO
+# ArmoredCore4NO (NEXT-Option)
 
 Armored Core 4 / For Answer **NEXT** integration mod for **Nuclear Option** (BepInEx 5).
 
 ## Features
-- **Full AC4 NEXT Assembly & Garage (`F8` / `Home`)**: Swap Head, Core, Arms, Legs, Boosters, Arm Weapons, Back Units, Shoulder Units, Stabilizers, FRS tuning, and paint schemes.
-- **AC4 Movement & Combat**: Boost Glide (`G`), 4-way Quick Boost (`Shift`) with 2nd-Stage boost, Overed Boost (`B`), Assault Armor (`X`), vertical flight (`Space`), and 3D building/terrain collision.
-- **FCS Lock-On & Weapons**: Dual-arm (`LMB` / `RMB`), back (`Q`/`1`, `E`/`2`), and shoulder (`R`/`3`) weapons with AC4 SFX/VFX, faction-aware FCS targeting, Nuclear Option `Unit` killfeed integration, and base capture presence.
+- **Full AC4 NEXT Assembly, Main Menu Hangar & Garage (`Shift+7`)**: Swap Head, Core, Arms, Legs, FCS, Generator, Boosters, Arm Weapons, Back Units, Shoulder Units, Stabilizers, FRS tuning, NEXT naming, paint palettes, and difficulty (`Easy` / `Normal` / `Hard` / `Raven`) from both the Main Menu and in-mission.
+- **Weight, Center of Gravity & EN Physics**: Part weights, stabilizer balancing, EN load/output, and weight ratios actively govern boost speed, agility, aim stability, and Primal Armor rectification.
+- **AC4 Movement & Combat**: Boost Glide (`G`), 4-way Quick Boost (`Shift`) with 2nd-Stage boost, 3D crosshair-steered Overed Boost (`B`, scaled to Mach 2), Assault Armor (`X`), periodic/manual Flares (`V` / `C`), and 3D building/terrain collision.
+- **Integrated AC4 HUD Plus & Hitmarkers (`F5`)**: Authentic AC4 telemetry HUD (`Plus`, `Classic`, and `Hidden` modes) with target lead pips, Primal Armor rings, radar scope, incoming missile alerts, and crosshair hitmarkers.
+- **FCS Magnetism & Unique Weapon Arsenals**: Quadratic high-speed lead prediction, subtle gunshot & beam magnetism, Kojima/Plasma/Energy/Ballistic VFX, unlocked `onceCnt` salvos, and per-weapon cooldown/fire-rate/damage profiles.
+- **AI Combat, Enemy NEXTs & Multiplayer Sync**: Enemy NEXT encounters (capped at 3 active with async spawn streaming and capped missile salvos), full faction targeting by friendly/enemy aircraft, ground/naval units, Aces High compatibility, and pause Free Cam photo mode with automatic particle cleanup and seamless resume.
 
 ## Controls
-- `F8` / `Home` — Open / Close AC4 Garage
-- `F9` / `Insert` — Deploy / Board / Dismount NEXT
+- `Shift+7` — Open / Close AC4 Garage & Hangar
+- `Shift+8` — Deploy / Board / Dismount NEXT
+- `F5` — Cycle HUD Mode (`AC4 HUD Plus` -> `Classic` -> `Hidden`)
 - `W A S D` — Move / Strafe
 - `Space` — Ascend / Jump Boosters
 - `Shift` — Quick Boost (tap in movement direction)
 - `G` — Toggle Boost Glide
-- `B` — Toggle Overed Boost
+- `B` — Toggle Overed Boost (steers along crosshair)
 - `X` — Assault Armor Discharge
+- `V` — Deploy Flares (`C` to toggle Auto-Flares)
+- `K` — Unstuck NEXT
 - `LMB` / `RMB` — Fire Right / Left Arm Weapon
 - `Q` (`1`) / `E` (`2`) — Fire Right / Left Back Weapon
 - `R` (`3`) — Trigger Shoulder Unit
+
+## Installation (Release ZIP)
+Extract `NEXT-Option-v0.2.0.zip` directly into your Nuclear Option game folder so that `BepInEx\plugins\ArmoredCore4NO\ArmoredCore4NO.dll` and `BepInEx\plugins\ArmoredCore4NO\Assets\` sit inside your `Nuclear Option` directory.
 
 ## Building from Source
 Requires **.NET SDK** (`netstandard2.1`) and **Nuclear Option** with **BepInEx 5** installed.

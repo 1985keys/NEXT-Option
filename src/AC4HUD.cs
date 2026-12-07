@@ -1,15 +1,116 @@
 using System;
+using BepInEx.Configuration;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace ArmoredCore4NO
 {
     public class AC4HUD : MonoBehaviour
     {
+        public enum HudMode
+        {
+            Plus = 0,
+            Classic = 1,
+            Hidden = 2
+        }
+
+        private static ConfigEntry<KeyboardShortcut> _cfgCycleKey;
+        private static ConfigEntry<string> _cfgColorScheme;
+        private static ConfigEntry<bool> _cfgScanlines;
+        private static ConfigEntry<bool> _cfgShowControls;
+        private static ConfigEntry<bool> _cfgShowRadar;
+        private static ConfigEntry<float> _cfgRadarRange;
+
+        public static HudMode Mode { get; private set; } = HudMode.Plus;
+
         private GUIStyle _boxStyle;
         private GUIStyle _txtGreen;
         private GUIStyle _txtAmber;
         private GUIStyle _txtSmall;
         private Texture2D _whiteTex;
+
+        private static float _hitMarkerTimer;
+        private static float _hitMarkerMaxDur = 0.20f;
+        private static bool _hitMarkerHeavy;
+
+        public static void NotifyHitMarker(bool heavyOrKill = false)
+        {
+            _hitMarkerMaxDur = heavyOrKill ? 0.28f : 0.18f;
+            _hitMarkerTimer = _hitMarkerMaxDur;
+            _hitMarkerHeavy = heavyOrKill;
+        }
+
+        internal static void DrawHitMarkerAtCenter(float cx, float cy)
+        {
+            if (_hitMarkerTimer <= 0f) return;
+            float u = Mathf.Clamp01(_hitMarkerTimer / Mathf.Max(0.01f, _hitMarkerMaxDur));
+            float expand = (1f - u) * (_hitMarkerHeavy ? 6f : 3.5f);
+            float inner = (_hitMarkerHeavy ? 10f : 8f) + expand;
+            float outer = (_hitMarkerHeavy ? 21f : 16f) + expand;
+            float thick = _hitMarkerHeavy ? 2.6f : 2.0f;
+            Color c = _hitMarkerHeavy
+                ? new Color(1f, 0.36f, 0.18f, u)
+                : new Color(1f, 0.94f, 0.72f, u);
+
+            AC4HudDraw.Line(cx - outer, cy - outer, cx - inner, cy - inner, thick, c);
+            AC4HudDraw.Line(cx + outer, cy - outer, cx + inner, cy - inner, thick, c);
+            AC4HudDraw.Line(cx - outer, cy + outer, cx - inner, cy + inner, thick, c);
+            AC4HudDraw.Line(cx + outer, cy + outer, cx + inner, cy + inner, thick, c);
+        }
+
+        public static void BindConfig(ConfigFile config)
+        {
+            if (config == null || _cfgCycleKey != null) return;
+            _cfgCycleKey = config.Bind("HUD", "Cycle HUD key", new KeyboardShortcut(KeyCode.F5),
+                "Cycles HUD mode: AC4 HUD Plus -> Classic HUD -> Hidden.");
+            _cfgColorScheme = config.Bind("HUD", "Colour scheme", "Cyan",
+                new ConfigDescription("Primary colour scheme for AC4 HUD Plus.",
+                    new AcceptableValueList<string>("Cyan", "Green", "Amber", "White", "Red")));
+            _cfgScanlines = config.Bind("HUD", "Scanlines", true,
+                "Faint CRT scanlines and screen-edge brackets.");
+            _cfgShowControls = config.Bind("HUD", "Show controls line", false,
+                "Show the bottom controls reminder line in AC4 HUD Plus.");
+            _cfgShowRadar = config.Bind("HUD Radar", "Show radar", true,
+                "Show bottom-left radar scope in AC4 HUD Plus.");
+            _cfgRadarRange = config.Bind("HUD Radar", "Radar range (m)", 4000f,
+                new ConfigDescription("Radius of the radar scope in meters.",
+                    new AcceptableValueRange<float>(1000f, 20000f)));
+        }
+
+        private static Color GetSchemeColor()
+        {
+            string name = _cfgColorScheme != null ? _cfgColorScheme.Value : "Cyan";
+            return name switch
+            {
+                "Green" => new Color(0.45f, 1f, 0.55f),
+                "Amber" => new Color(1f, 0.72f, 0.25f),
+                "White" => new Color(0.92f, 0.95f, 1f),
+                "Red"   => new Color(1f, 0.32f, 0.28f),
+                _       => new Color(0.45f, 0.92f, 1f)
+            };
+        }
+
+        private void OnEnable()
+        {
+            RenderPipelineManager.beginCameraRendering += OnBeginCameraRendering;
+            Camera.onPreRender += OnCameraPreRender;
+        }
+
+        private void OnDisable()
+        {
+            RenderPipelineManager.beginCameraRendering -= OnBeginCameraRendering;
+            Camera.onPreRender -= OnCameraPreRender;
+        }
+
+        private static void OnBeginCameraRendering(ScriptableRenderContext _, Camera cam)
+        {
+            AC4HudPlus.CaptureRenderedCamera(cam);
+        }
+
+        private static void OnCameraPreRender(Camera cam)
+        {
+            AC4HudPlus.CaptureRenderedCamera(cam);
+        }
 
         private void EnsureStyles()
         {
@@ -24,34 +125,125 @@ namespace ArmoredCore4NO
             _boxStyle = new GUIStyle(GUI.skin.box);
         }
 
+        private static bool _loggedGuiErr;
+
+        private void Update()
+        {
+            if (_hitMarkerTimer > 0f)
+                _hitMarkerTimer = Mathf.Max(0f, _hitMarkerTimer - Time.unscaledDeltaTime);
+
+            bool cyclePressed = _cfgCycleKey != null ? _cfgCycleKey.Value.IsDown() : Input.GetKeyDown(KeyCode.F5);
+            if (cyclePressed && AC4Session.IsPiloting && !AC4GarageUI.IsOpen)
+            {
+                Mode = (HudMode)(((int)Mode + 1) % 3);
+                AC4Session.SetToast($"HUD MODE: {Mode.ToString().ToUpperInvariant()}", 2.0f);
+            }
+
+            var res = AC4Session.PlayerResources;
+            bool pilotingLive = AC4Session.IsPiloting && !AC4GarageUI.IsOpen && res != null && AC4Session.PlayerNext != null;
+            bool lowAp = pilotingLive && res.currentAP > 0f && res.currentAP < res.maxAP * 0.25f;
+            AC4SfxBank.SetLoop(gameObject, "hud_low_ap", "se_fe", 4, lowAp, targetVolume: 0.26f, pitch: 1.0f, fadeSpeed: 10f, is2D: true);
+
+            if (pilotingLive)
+                AC4HudPlus.Tick(Time.unscaledDeltaTime);
+            else
+                AC4HudPlus.ResetPiloting();
+        }
+
         private void OnGUI()
         {
-            GUI.depth = -50;
-            EnsureStyles();
-
-            string toast = AC4Session.CurrentToast;
-            if (!string.IsNullOrEmpty(toast))
+            try
             {
-                GUI.color = new Color(0f, 0.08f, 0.06f, 0.85f);
-                GUI.DrawTexture(new Rect(Screen.width * 0.5f - 260, 44, 520, 30), _whiteTex);
+                GUI.depth = -50;
                 GUI.color = Color.white;
-                GUI.Label(new Rect(Screen.width * 0.5f - 250, 49, 500, 24), toast, _txtAmber);
-            }
+                EnsureStyles();
 
-            // Subtle unobtrusive corner prompt when not in garage (no bulky button bar)
-            if (!AC4Session.IsPiloting && !AC4GarageUI.IsOpen)
-            {
-                if (GameManager.gameState != GameState.Uninitialized)
+                // Subtle unobtrusive corner prompt when not piloting / not in garage
+                if (!AC4Session.IsPiloting && !AC4GarageUI.IsOpen)
                 {
-                    string f9Label = AC4Session.PlayerNext != null ? "Board" : "Deploy";
-                    DrawShadowLabel(18, Screen.height - 32, 620, 24,
-                        $"[AC4 NEXT] F8 / Home: Garage   |   F9 / Ins: {f9Label} {AC4SaveData.Current?.activeLoadout?.name ?? "NEXT"}",
-                        _txtGreen);
-                }
-                return;
-            }
+                    string toast = AC4Session.CurrentToast;
+                    if (!string.IsNullOrEmpty(toast))
+                    {
+                        GUI.color = new Color(0f, 0.08f, 0.06f, 0.85f);
+                        GUI.DrawTexture(new Rect(Screen.width * 0.5f - 260, 44, 520, 30), _whiteTex);
+                        GUI.color = Color.white;
+                        GUI.Label(new Rect(Screen.width * 0.5f - 250, 49, 500, 24), toast, _txtAmber);
+                    }
 
-            if (!AC4Session.IsPiloting || AC4GarageUI.IsOpen || AC4Session.PlayerNext == null) return;
+                    if (GameManager.gameState != GameState.Uninitialized)
+                    {
+                        if (AC4Catalog.Data == null || AC4Catalog.Data.parts == null || AC4Catalog.Data.parts.Count == 0)
+                        {
+                            GUI.color = new Color(0f, 0.05f, 0.04f, 0.72f);
+                            GUI.DrawTexture(new Rect(14, Screen.height - 60, 770, 24), _whiteTex);
+                            GUI.color = Color.white;
+                            DrawShadowLabel(18, Screen.height - 56, 760, 24,
+                                $"[AC4 NEXT ERROR] Missing Assets folder at {AC4Plugin.AssetsDir}",
+                                _txtAmber);
+                        }
+                        if (GameManager.gameState == GameState.Menu)
+                        {
+                            GUI.backgroundColor = new Color(0.12f, 0.38f, 0.30f, 0.92f);
+                            string btnTxt = $"  OPEN AC4 GARAGE [Shift+7]   |   NEXT: {AC4SaveData.Current?.activeLoadout?.name ?? "NEXT"}   |   AI: {AC4SaveData.Current?.difficulty}";
+                            if (GUI.Button(new Rect(14, Screen.height - 40, 620, 28), btnTxt))
+                                AC4GarageUI.Toggle();
+                            GUI.backgroundColor = Color.white;
+                        }
+                        else
+                        {
+                            string promptLine = $"[AC4 NEXT] Shift+7: Garage   |   Shift+8: {(AC4Session.PlayerNext != null ? "Board" : "Deploy")} {AC4SaveData.Current?.activeLoadout?.name ?? "NEXT"}";
+                            GUI.color = new Color(0f, 0.05f, 0.04f, 0.68f);
+                            GUI.DrawTexture(new Rect(14, Screen.height - 34, 650, 24), _whiteTex);
+                            GUI.color = Color.white;
+                            DrawShadowLabel(18, Screen.height - 31, 640, 24, promptLine, _txtGreen);
+                        }
+                    }
+                    return;
+                }
+
+                if (!AC4Session.IsPiloting || AC4GarageUI.IsOpen || AC4Session.PlayerNext == null) return;
+
+                if (Mode == HudMode.Hidden)
+                {
+                    if (Event.current.type == EventType.Repaint)
+                    {
+                        AC4HudDraw.Frame();
+                        DrawHitMarkerAtCenter(AC4HudDraw.W * 0.5f, AC4HudDraw.H * 0.5f);
+                    }
+                    string toastHidden = AC4Session.CurrentToast;
+                    if (!string.IsNullOrEmpty(toastHidden))
+                    {
+                        GUI.color = new Color(0f, 0.08f, 0.06f, 0.85f);
+                        GUI.DrawTexture(new Rect(Screen.width * 0.5f - 260, 44, 520, 30), _whiteTex);
+                        GUI.color = Color.white;
+                        GUI.Label(new Rect(Screen.width * 0.5f - 250, 49, 500, 24), toastHidden, _txtAmber);
+                    }
+                    return;
+                }
+
+                if (Mode == HudMode.Plus)
+                {
+                    if (Event.current.type != EventType.Repaint) return;
+                    AC4HudPlus.Render(new AC4HudPlus.Opts
+                    {
+                        Main = GetSchemeColor(),
+                        Scanlines = _cfgScanlines == null || _cfgScanlines.Value,
+                        Controls = _cfgShowControls != null && _cfgShowControls.Value,
+                        Radar = _cfgShowRadar == null || _cfgShowRadar.Value,
+                        RadarRange = _cfgRadarRange != null ? _cfgRadarRange.Value : 4000f
+                    });
+                    return;
+                }
+
+                // Classic fallback HUD (HUD MODE: CLASSIC)
+                string toastClassic = AC4Session.CurrentToast;
+                if (!string.IsNullOrEmpty(toastClassic))
+                {
+                    GUI.color = new Color(0f, 0.08f, 0.06f, 0.85f);
+                    GUI.DrawTexture(new Rect(Screen.width * 0.5f - 260, 44, 520, 30), _whiteTex);
+                    GUI.color = Color.white;
+                    GUI.Label(new Rect(Screen.width * 0.5f - 250, 49, 500, 24), toastClassic, _txtAmber);
+                }
 
             var res = AC4Session.PlayerResources;
             var motor = AC4Session.PlayerMotor;
@@ -71,12 +263,17 @@ namespace ArmoredCore4NO
                 res.paBroken ? $"PA BROKEN ({res.paBreakCooldown:F1}s)" : $"PRIMAL ARMOR  {res.currentPA:F0}");
             DrawBar(28, 72, 270, 14, res.currentEN / res.maxEN, new Color(1f, 0.85f, 0.28f), $"EN  {res.currentEN:F0}");
 
-            // Speed, Alt & Boost Mode
+            // Speed, Mach, Alt, Flare & Boost Mode
+            float spdMs = motor.velocity.magnitude;
             float kph = new Vector2(motor.velocity.x, motor.velocity.z).magnitude * 3.6f;
+            float mach = spdMs / 340.3f;
             string mode = motor.isOveredBoosting ? "OVERED BOOST"
                         : motor.isQuickBoosting ? "QUICK BOOST"
                         : motor.boostActive ? "BOOST GLIDE" : "WALK";
-            GUI.Label(new Rect(28, 94, 300, 22), $"SPD {kph:F0} km/h   |   MODE: {mode}   |   AA: {(res.aaCooldown <= 0f && !res.paBroken ? "READY [X]" : $"{res.aaCooldown:F1}s")}", _txtGreen);
+            string flareTxt = res.flareCooldown <= 0f
+                ? $"FLARE {(res.autoFlareEnabled ? "AUTO" : "RDY")} [V]"
+                : $"FLARE {res.flareCooldown:F1}s";
+            GUI.Label(new Rect(28, 94, 590, 22), $"SPD {kph:F0} km/h (M {mach:F2})   |   MODE: {mode}   |   AA: {(res.aaCooldown <= 0f && !res.paBroken ? "READY [X]" : $"{res.aaCooldown:F1}s")}   |   {flareTxt}", _txtGreen);
 
             // Center AC4 Dual FCS Sight Box & Target Brackets
             float cx = sw * 0.5f, cy = sh * 0.5f;
@@ -84,6 +281,11 @@ namespace ArmoredCore4NO
             DrawFrame(cx - boxW * 0.5f, cy - boxH * 0.5f, boxW, boxH, fcs?.primaryTarget != null ? hudWarn : hudG);
             DrawLineRect(cx - 10, cy, 20, 1, hudG);
             DrawLineRect(cx, cy - 10, 1, 20, hudG);
+            if (Event.current.type == EventType.Repaint)
+            {
+                AC4HudDraw.Frame();
+                DrawHitMarkerAtCenter(AC4HudDraw.W * 0.5f, AC4HudDraw.H * 0.5f);
+            }
 
             var cam = AC4Camera.MainCam;
             if (fcs != null && cam != null)
@@ -116,9 +318,18 @@ namespace ArmoredCore4NO
 
             // Bottom-Left: Controls reminder
             GUI.color = new Color(0f, 0.05f, 0.04f, 0.65f);
-            GUI.DrawTexture(new Rect(22, sh - 34, 800, 22), _whiteTex);
+            GUI.DrawTexture(new Rect(22, sh - 34, 880, 22), _whiteTex);
             GUI.color = Color.white;
-            DrawShadowLabel(28, sh - 32, 790, 22, "WASD Move | Space Ascend | Shift QuickBoost | G Boost | B OveredBoost | X AssaultArmor | K Unstuck | F8 Garage | F9 Exit", _txtSmall);
+            DrawShadowLabel(28, sh - 32, 960, 22, "WASD Move | Space Ascend | Shift QB | G Boost | B OveredBoost | X AssaultArmor | V Flares (C Auto) | K Unstuck | Shift+7 Garage | Shift+8 Exit", _txtSmall);
+            }
+            catch (Exception ex)
+            {
+                if (!_loggedGuiErr)
+                {
+                    _loggedGuiErr = true;
+                    AC4Plugin.Log?.LogError($"AC4HUD.OnGUI error: {ex}");
+                }
+            }
         }
 
         private void DrawShadowLabel(float x, float y, float w, float h, string text, GUIStyle style)

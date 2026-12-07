@@ -11,8 +11,9 @@ namespace ArmoredCore4NO
     {
         public long credits = 450000;
         public bool unlockAllParts = false;
-        public HashSet<string> unlockedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public AC4Difficulty difficulty = AC4Difficulty.Normal;
         public AC4Loadout activeLoadout = new AC4Loadout();
+        public HashSet<string> unlockedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public List<AC4Loadout> customBlueprints = new List<AC4Loadout>();
     }
 
@@ -49,6 +50,7 @@ namespace ArmoredCore4NO
                 try
                 {
                     Current = JsonConvert.DeserializeObject<AC4SaveState>(File.ReadAllText(_savePath)) ?? new AC4SaveState();
+                    if (Current.customBlueprints == null) Current.customBlueprints = new List<AC4Loadout>();
                 }
                 catch
                 {
@@ -163,6 +165,24 @@ namespace ArmoredCore4NO
             Check("back_unit", lo.backUnitRId); Check("back_unit", lo.backUnitLId);
             Check("shoulder", lo.shoulderId);
             return total;
+        }
+
+        public static AC4Loadout CloneLoadout(AC4Loadout src)
+        {
+            if (src == null) return new AC4Loadout();
+            try
+            {
+                var copy = JsonConvert.DeserializeObject<AC4Loadout>(JsonConvert.SerializeObject(src));
+                if (copy != null)
+                {
+                    if (copy.stabilizers == null) copy.stabilizers = new Dictionary<string, int>();
+                    if (copy.frsTuning == null || copy.frsTuning.Length != 32) copy.frsTuning = new int[32];
+                    if (copy.colors == null) copy.colors = new AC4ColorConfig();
+                    return copy;
+                }
+            }
+            catch { }
+            return new AC4Loadout();
         }
 
         public static bool TryBuyAndEquipPreset(AC4PresetDef pr)

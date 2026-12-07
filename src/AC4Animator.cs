@@ -341,13 +341,16 @@ namespace ArmoredCore4NO
                     break;
 
                 case AC4PartDoorState.Closing:
-                    active = clipClose ?? clipIdle;
+                    bool reverseOpen = clipClose == null && clipOpen != null;
+                    active = clipClose ?? clipOpen ?? clipIdle;
                     loop = false;
                     float closeRate = active != null && active.Duration > 0.65f
                         ? Mathf.Clamp(active.Duration / 0.45f, 1.0f, 3.8f)
                         : 1.0f;
                     timer += dt * closeRate;
-                    tEval = active != null ? Mathf.Min(timer, active.Duration) : timer;
+                    tEval = active != null
+                        ? (reverseOpen ? Mathf.Max(0f, active.Duration - timer) : Mathf.Min(timer, active.Duration))
+                        : timer;
                     if (active == null || timer >= active.Duration)
                     {
                         state = AC4PartDoorState.Closed;
@@ -453,6 +456,14 @@ namespace ArmoredCore4NO
         private float _landTimer;
         private float _obIgniteTimer;
         private bool _wasOb;
+
+        // Quadruped procedural boost/QB/OB jet articulation
+        private float _quadBoostBlend;
+        private float _quadAscendBlend;
+        private float _quadObBlend;
+        private Vector2 _quadGlideDirSmooth = Vector2.up;
+        private float _glideInputXSmooth;
+        private float _qbBankSmooth;
 
         public float aimPitchDeg;
         public float aimYawOffsetDeg;
@@ -618,15 +629,15 @@ namespace ArmoredCore4NO
                 if (kv.Key == "arms" || (hasDistinctL && hasDistinctR && kv.Key == "shoulder"))
                 {
                     RegisterPartChannel($"{kv.Key}_l", p,
-                        FindPartClip(p.meshId, 0, "l000", "a000"),
-                        FindPartClip(p.meshId, 1, "l001", "a001"),
-                        FindPartClip(p.meshId, 2, "l002", "a002"),
-                        FindPartClip(p.meshId, 3, "l003", "a003"), -1);
+                        FindPartClip(p.meshId, 0, "l000", "a000", "a0000", "a00_000"),
+                        FindPartClip(p.meshId, 1, "l001", "a001", "a0001", "a00_001"),
+                        FindPartClip(p.meshId, 2, "l002", "a002", "a0002", "a00_002"),
+                        FindPartClip(p.meshId, 3, "l003", "a003", "a0003", "a00_003"), -1);
                     RegisterPartChannel($"{kv.Key}_r", p,
-                        FindPartClip(p.meshId, 0, "r000", "a000"),
-                        FindPartClip(p.meshId, 1, "r001", "a001"),
-                        FindPartClip(p.meshId, 2, "r002", "a002"),
-                        FindPartClip(p.meshId, 3, "r003", "a003"), 1);
+                        FindPartClip(p.meshId, 0, "r000", "a000", "a0000", "a00_000"),
+                        FindPartClip(p.meshId, 1, "r001", "a001", "a0001", "a00_001"),
+                        FindPartClip(p.meshId, 2, "r002", "a002", "a0002", "a00_002"),
+                        FindPartClip(p.meshId, 3, "r003", "a003", "a0003", "a00_003"), 1);
                     if (kv.Key == "arms") continue; // L & R arms own independent barrels/shrouds!
                 }
 
@@ -830,6 +841,103 @@ namespace ArmoredCore4NO
         private static readonly int[] OctantDashBrake  = { 25, 28, 30, 32, 26, 31, 29, 27 };
         private static readonly int[] OctantDashCutback= { 26, 31, 29, 27, 25, 28, 30, 32 };
 
+        private Quaternion ApplyQuadLegBoostOffset(string bn, Quaternion rot, float hSpd, float speedRatio)
+        {
+            float w = _quadBoostBlend;
+            if (w <= 0.005f) return rot;
+
+            string nl = bn.ToLowerInvariant();
+            bool isLeft = nl.StartsWith("l_") || nl.StartsWith("fl_") || nl.StartsWith("bl_");
+            bool isRight = nl.StartsWith("r_") || nl.StartsWith("fr_") || nl.StartsWith("br_");
+            if (!isLeft && !isRight) return rot;
+
+            float sideSign = isLeft ? -1f : 1f;
+            bool isFront = nl.StartsWith("fl_") || nl.StartsWith("fr_") || (!nl.EndsWith("2") && !nl.StartsWith("bl_") && !nl.StartsWith("br_"));
+            bool isRear = !isFront;
+            bool isMomo = nl.Contains("momo");
+            bool isSune = nl.Contains("sune");
+            bool isTuma = nl.Contains("tuma") || nl.Contains("kakato");
+            if (!isMomo && !isSune && !isTuma) return rot;
+
+            float spdK = Mathf.Clamp01(Mathf.Max(speedRatio, hSpd / 45f));
+            float fwdK = Mathf.Clamp(_quadGlideDirSmooth.y, -1f, 1f);
+            float latK = _glideInputXSmooth;
+            // Outer stabilizer dips & flares while leading legs tuck when strafing
+            float sideLead = Mathf.Clamp(-latK * sideSign, -1f, 1f);
+
+            float qbEnv = 0f;
+            float qbDirLat = 0f;
+            float qbDirFwd = 0f;
+            if (_qbHoldTimer > 0f)
+            {
+                float maxDur = (_lastQbDir == 2 || _lastQbDir == 3) ? 0.68f : 0.36f;
+                qbEnv = Mathf.Sin(Mathf.Clamp01(_qbHoldTimer / maxDur) * Mathf.PI);
+                if (_lastQbDir == 2) qbDirLat = -1f;
+                else if (_lastQbDir == 3) qbDirLat = 1f;
+                else if (_lastQbDir == 0) qbDirFwd = 1f;
+                else qbDirFwd = -1f;
+            }
+
+            float ob = _quadObBlend;
+            float asc = _quadAscendBlend;
+            float glideW = Mathf.Clamp01(1f - asc * 0.75f);
+            float vibFreq = ob > 0.25f ? 26f : 15f;
+            float vibAmp = ob > 0.25f ? 2.6f : (0.9f + 1.1f * spdK);
+            float phaseOff = (isFront ? 0f : 1.7f) + (isLeft ? 0f : 0.9f);
+            float jitter = Mathf.Sin(Time.time * vibFreq + phaseOff) * vibAmp;
+
+            float rx = 0f, ry = 0f, rz = 0f;
+            if (isMomo)
+            {
+                if (isFront)
+                {
+                    // Front thighs sweep up/forward & flare outward during glide/OB, drop down when ascending
+                    float glidePitch = -17f - 10f * Mathf.Max(0f, fwdK) + 9f * Mathf.Max(0f, -fwdK) - 7f * sideLead - 10f * qbDirFwd * qbEnv;
+                    float ascPitch = 16f;
+                    float obPitch = -24f;
+                    rx = Mathf.Lerp(glidePitch, ascPitch, asc) * (1f - ob) + obPitch * ob;
+                    ry = sideSign * (14f * glideW + 20f * asc + 8f * ob) - latK * 8f - qbDirLat * 14f * qbEnv;
+                    rz = -sideSign * (6f + 6f * ob) + latK * 8f + qbDirLat * 14f * qbEnv;
+                }
+                else
+                {
+                    // Rear thighs kick sharply backward & sweep up like stabilizer fins
+                    float glidePitch = 21f + 11f * Mathf.Max(0f, fwdK) - 8f * Mathf.Max(0f, -fwdK) + 6f * sideLead + 11f * qbDirFwd * qbEnv;
+                    float ascPitch = -16f;
+                    float obPitch = 30f;
+                    rx = Mathf.Lerp(glidePitch, ascPitch, asc) * (1f - ob) + obPitch * ob;
+                    // On rear legs (-Z), +Y swings left outward (-X), -Y swings right outward (+X)
+                    ry = -sideSign * (15f * glideW + 20f * asc + 10f * ob) + latK * 7f + qbDirLat * 12f * qbEnv;
+                    rz = -sideSign * (5f + 5f * ob) + latK * 7f + qbDirLat * 12f * qbEnv;
+                }
+                rx += jitter;
+            }
+            else if (isSune)
+            {
+                if (isFront)
+                {
+                    float glideKnee = 30f + 12f * Mathf.Max(0f, fwdK) + 10f * sideLead;
+                    float ascKnee = -16f;
+                    float obKnee = 50f;
+                    rx = (Mathf.Lerp(glideKnee, ascKnee, asc) * (1f - ob) + obKnee * ob) + jitter * 0.8f;
+                }
+                else
+                {
+                    float glideKnee = -26f - 14f * Mathf.Max(0f, fwdK) - 8f * sideLead;
+                    float ascKnee = 16f;
+                    float obKnee = -42f;
+                    rx = (Mathf.Lerp(glideKnee, ascKnee, asc) * (1f - ob) + obKnee * ob) + jitter * 0.8f;
+                }
+            }
+            else // tuma / kakato toes streamline aft
+            {
+                rx = isFront ? (20f * glideW + 24f * ob - 12f * asc) : (-22f * glideW - 26f * ob + 12f * asc);
+            }
+
+            Quaternion offQ = Quaternion.Euler(rx, ry, rz);
+            return Quaternion.Slerp(rot, offQ * rot, w);
+        }
+
         public void UpdateMovementAndParts(
             Vector3 localVel, float speedRatio, bool grounded,
             bool quickBoost, int qbDir, bool overedBoost, bool assaultArmor,
@@ -838,14 +946,17 @@ namespace ArmoredCore4NO
         {
             if (_h == null) return;
 
-            // Smoothly track directional boost-glide angle (ac_2:55 & ac_2:56 are 360-frame 0..360 deg pose wheels!)
+            // Smoothly track directional boost-glide angle (ac_2:55 & ac_2:56 use CCW azimuth: 90=Left/+Z lean, 270=Right/-Z lean!)
             Vector2 hVel2 = new Vector2(localVel.x, localVel.z);
             float hSpd = hVel2.magnitude;
             Vector2 hIn2 = new Vector2(boostInputDir.x, boostInputDir.z);
             Vector2 glideDir2 = hIn2.sqrMagnitude > 0.04f ? hIn2.normalized
                               : (hVel2.sqrMagnitude > 0.25f ? hVel2.normalized : Vector2.up);
-            float targetGlideAngle = Mathf.Atan2(glideDir2.x, glideDir2.y) * Mathf.Rad2Deg;
+            float targetGlideAngle = Mathf.Atan2(-glideDir2.x, glideDir2.y) * Mathf.Rad2Deg;
             _glideDirAngleDeg = Mathf.MoveTowardsAngle(_glideDirAngleDeg, targetGlideAngle, dt * 420f);
+            _quadGlideDirSmooth = Vector2.MoveTowards(_quadGlideDirSmooth, glideDir2, dt * 6.5f);
+            float targetGlideInX = hIn2.sqrMagnitude > 0.04f ? glideDir2.x : Mathf.Clamp(localVel.x / 35f, -1f, 1f);
+            _glideInputXSmooth = Mathf.MoveTowards(_glideInputXSmooth, targetGlideInX, dt * 7.5f);
             _walkPhaseTime = Mathf.Repeat(_walkPhaseTime + dt * Mathf.Clamp(0.85f + speedRatio * 1.4f, 0.9f, 2.2f), 1.6667f);
 
             // Detect new QuickBoost burst (even same-direction chains like Left -> Left, or Left -> Right!)
@@ -859,6 +970,7 @@ namespace ArmoredCore4NO
                 _dashCutbackTimer = 0f;
                 _dashBrakeTimer = 0f;
                 _firstStepTimer = 0f;
+                OpenPart("core", 0.38f);
             }
             else if (_qbHoldTimer > 0f)
             {
@@ -897,10 +1009,11 @@ namespace ArmoredCore4NO
             _sustainFireR = Mathf.MoveTowards(_sustainFireR, sustainingR ? 1f : 0f, dt * (sustainingR ? 11.0f : 5.5f));
             _sustainFireL = Mathf.MoveTowards(_sustainFireL, sustainingL ? 1f : 0f, dt * (sustainingL ? 11.0f : 5.5f));
 
-            float targetAimR = (_triggerHeldR || _fireActiveTimerR > 0f || _reloadingR) ? 1f : 0f;
-            float targetAimL = (_triggerHeldL || _fireActiveTimerL > 0f || _reloadingL) ? 1f : 0f;
-            _aimWeightR = Mathf.MoveTowards(_aimWeightR, targetAimR, dt * (targetAimR > _aimWeightR ? aimBlendRateR : aimBlendRateR * 0.55f));
-            _aimWeightL = Mathf.MoveTowards(_aimWeightL, targetAimL, dt * (targetAimL > _aimWeightL ? aimBlendRateL : aimBlendRateL * 0.55f));
+            bool keepAimReady = overedBoost || (AC4Session.PlayerNext == gameObject && AC4Session.PlayerFCS != null && AC4Session.PlayerFCS.primaryTarget != null);
+            float targetAimR = (_triggerHeldR || _fireActiveTimerR > 0f || _reloadingR) ? 1f : (keepAimReady ? 0.85f : 0f);
+            float targetAimL = (_triggerHeldL || _fireActiveTimerL > 0f || _reloadingL) ? 1f : (keepAimReady ? 0.85f : 0f);
+            _aimWeightR = Mathf.MoveTowards(_aimWeightR, targetAimR, dt * (targetAimR > _aimWeightR ? Mathf.Max(aimBlendRateR, 10.5f) : aimBlendRateR * 0.55f));
+            _aimWeightL = Mathf.MoveTowards(_aimWeightL, targetAimL, dt * (targetAimL > _aimWeightL ? Mathf.Max(aimBlendRateL, 10.5f) : aimBlendRateL * 0.55f));
 
             float armFloorR = sustainingR ? (_sustainFireR * 0.42f) : 0f;
             float armFloorL = sustainingL ? (_sustainFireL * 0.42f) : 0f;
@@ -987,6 +1100,14 @@ namespace ArmoredCore4NO
                 else if (activeDir == 1) targetAp2 = grounded ? 18 : 44;
                 else if (activeDir == 2) targetAp2 = grounded ? 131 : 133;
                 else targetAp2 = grounded ? 132 : 134;
+                // Fallback when non-biped bank (e.g. quad ac_4_n) omits clip 17/18/39/44/131..134
+                if (!AC4AnimBank.MotionClips.ContainsKey($"{_h.motionBank}:{targetAp2}"))
+                {
+                    if (activeDir == 2) targetAp2 = AC4AnimBank.MotionClips.ContainsKey($"{_h.motionBank}:29") ? 29 : (grounded ? 55 : 56);
+                    else if (activeDir == 3) targetAp2 = AC4AnimBank.MotionClips.ContainsKey($"{_h.motionBank}:30") ? 30 : (grounded ? 55 : 56);
+                    else if (activeDir == 0) targetAp2 = AC4AnimBank.MotionClips.ContainsKey($"{_h.motionBank}:25") ? 25 : (grounded ? 55 : 56);
+                    else targetAp2 = AC4AnimBank.MotionClips.ContainsKey($"{_h.motionBank}:26") ? 26 : (grounded ? 55 : 56);
+                }
                 loop = false;
                 animRate = (activeDir == 2 || activeDir == 3) ? 1.95f : 1.0f;
             }
@@ -1015,7 +1136,7 @@ namespace ArmoredCore4NO
                 else if (_inFallState)
                 {
                     targetCat = AC4MotionCat.Fall;
-                    targetAp2 = 37;
+                    targetAp2 = AC4AnimBank.MotionClips.ContainsKey($"{_h.motionBank}:37") ? 37 : 36;
                     loop = true;
                 }
                 else
@@ -1120,14 +1241,14 @@ namespace ArmoredCore4NO
                     _curTime = Mathf.Min(_curTime, _curClip.Duration);
             }
 
-            // Compute actual target aim angles (follow FCS locked target when locked, else camera crosshair)
+            // Compute actual target aim angles (follow FCS locked target or screen center aim point even in Overed Boost!)
             float targetAimPitch = aimPitchDeg;
             float targetAimYaw = aimYawOffsetDeg;
-            var fcs = AC4Session.PlayerFCS;
-            if (fcs != null && fcs.primaryTarget != null)
+            var fcs = AC4Session.PlayerNext == gameObject ? AC4Session.PlayerFCS : null;
+            if (fcs != null && (fcs.primaryTarget != null || _triggerHeldR || _triggerHeldL || overedBoost))
             {
                 Vector3 chestPos = transform.position + Vector3.up * 6f;
-                Vector3 aimPt = fcs.GetAimPoint(chestPos, 900f);
+                Vector3 aimPt = fcs.GetAimPoint(chestPos, 1000f, AC4Session.PlayerMotor != null ? AC4Session.PlayerMotor.velocity : Vector3.zero, fcs.primaryTarget != null);
                 Vector3 toAim = aimPt - chestPos;
                 if (toAim.sqrMagnitude > 1f)
                 {
@@ -1136,10 +1257,11 @@ namespace ArmoredCore4NO
                     targetAimPitch = -Mathf.Asin(Mathf.Clamp(localAim.y, -0.99f, 0.99f)) * Mathf.Rad2Deg;
                 }
             }
-            float coreAimPitch = Mathf.Clamp(targetAimPitch * 0.42f, -26f, 26f);
-            float coreAimYaw = Mathf.Clamp(targetAimYaw * 0.65f, -42f, 42f);
-            float armRemPitch = Mathf.Clamp(targetAimPitch - coreAimPitch, -55f, 55f);
-            float armRemYaw = Mathf.Clamp(targetAimYaw - coreAimYaw, -38f, 38f);
+            if (overedBoost) targetAimPitch -= 8f; // counteract forward aero crouch pitch during OBCruise so arms point clean ahead
+            float coreAimPitch = Mathf.Clamp(targetAimPitch * 0.42f, -28f, 28f);
+            float coreAimYaw = Mathf.Clamp(targetAimYaw * 0.65f, -45f, 45f);
+            float armRemPitch = Mathf.Clamp(targetAimPitch - coreAimPitch, -58f, 58f);
+            float armRemYaw = Mathf.Clamp(targetAimYaw - coreAimYaw, -42f, 42f);
 
             if (_prevClip != null)
             {
@@ -1149,8 +1271,31 @@ namespace ArmoredCore4NO
             }
             _blend = Mathf.MoveTowards(_blend, 1f, dt * _blendSpeed);
 
-            float leanPitch = Mathf.Clamp(localVel.z * 0.11f, -12f, 14f);
-            float leanRoll = Mathf.Clamp(-localVel.x * 0.10f, -12f, 12f);
+            float leanPitch = Mathf.Clamp(localVel.z * 0.11f + boostInputDir.z * 5.0f, -14f, 16f);
+            float leanRoll = Mathf.Clamp(-localVel.x * 0.11f - boostInputDir.x * 6.5f, -16f, 16f);
+
+            // Crisp banking during SideBoost (Left QB banks +Z Left, Right QB banks -Z Right; especially ac_2:133/134 air QB!)
+            float targetQbBank = 0f;
+            float targetQbPitch = 0f;
+            if (_qbHoldTimer > 0f)
+            {
+                float maxDur = (_lastQbDir == 2 || _lastQbDir == 3) ? 0.68f : 0.36f;
+                float env = Mathf.Sin(Mathf.Clamp01(_qbHoldTimer / maxDur) * Mathf.PI);
+                if (_lastQbDir == 2) targetQbBank = (grounded ? 7f : 17f) * env;
+                else if (_lastQbDir == 3) targetQbBank = (grounded ? -7f : -17f) * env;
+                else if (_lastQbDir == 0) targetQbPitch = 10f * env;
+                else if (_lastQbDir == 1) targetQbPitch = -10f * env;
+            }
+            _qbBankSmooth = Mathf.MoveTowards(_qbBankSmooth, targetQbBank, dt * 160f);
+
+            // Quadruped (ac_4_n / ac_4h_n) dynamic boost / ascend / OB / QB leg reactivity (source clips 55/56 are static)
+            bool isQuad = _h.motionBank.StartsWith("ac_4", StringComparison.OrdinalIgnoreCase);
+            bool quadBoosting = isQuad && (!grounded || dashingNow || overedBoost || assaultArmor || _qbHoldTimer > 0f);
+            bool quadAscending = isQuad && !grounded && (_inAscendState || _jumpStartTimer > 0f || localVel.y > 4f);
+            bool quadOb = isQuad && (overedBoost || assaultArmor);
+            _quadBoostBlend = Mathf.MoveTowards(_quadBoostBlend, quadBoosting ? 1f : 0f, dt * (quadBoosting ? 7.5f : 5.0f));
+            _quadAscendBlend = Mathf.MoveTowards(_quadAscendBlend, quadAscending ? 1f : 0f, dt * (quadAscending ? 7.5f : 5.5f));
+            _quadObBlend = Mathf.MoveTowards(_quadObBlend, quadOb ? 1f : 0f, dt * (quadOb ? 8.5f : 4.5f));
 
             // Evaluate upper-body reload clip time when magazine reloading
             AC4AnimClip reloadClip = null;
@@ -1243,6 +1388,12 @@ namespace ArmoredCore4NO
                             coreAimYaw + _recoilCoreYaw * 8.5f,
                             0f) * rot;
                     }
+                    else if (bn.Equals("head", StringComparison.OrdinalIgnoreCase))
+                    {
+                        float hPitch = Mathf.Clamp(targetAimPitch * 0.25f, -16f, 16f);
+                        float hYaw = Mathf.Clamp(targetAimYaw * 0.28f, -24f, 24f);
+                        rot = Quaternion.Euler(hPitch, hYaw, 0f) * rot;
+                    }
                     else if (bn.Equals("r_kata", StringComparison.OrdinalIgnoreCase))
                     {
                         float pAim = armRemPitch * Mathf.Max(_aimWeightR, 0.35f);
@@ -1276,7 +1427,15 @@ namespace ArmoredCore4NO
                 }
 
                 if (bn.Equals("c_center", StringComparison.OrdinalIgnoreCase))
-                    rot = Quaternion.Euler(leanPitch * 0.55f, 0f, leanRoll * 0.65f) * rot;
+                {
+                    rot = Quaternion.Euler((leanPitch + targetQbPitch) * 0.55f, 0f, leanRoll * 0.65f + _qbBankSmooth) * rot;
+                    if (_quadBoostBlend > 0.01f && _landTimer <= 0f)
+                        rp += new Vector3(0f, -0.22f * _quadBoostBlend - 0.18f * _quadObBlend + 0.14f * _quadAscendBlend, 0f);
+                }
+                else if (isQuad && _quadBoostBlend > 0.01f)
+                {
+                    rot = ApplyQuadLegBoostOffset(bn, rot, hSpd, speedRatio);
+                }
 
                 tr.localPosition = rp;
                 tr.localRotation = rot;
@@ -1470,14 +1629,36 @@ namespace ArmoredCore4NO
             }
         }
 
+        public void DisableAllPlumes()
+        {
+            if (_h == null) return;
+            SetPlumes(_h.mainPlumes, false, 1f);
+            SetPlumes(_h.backPlumes, false, 1f);
+            SetPlumes(_h.sidePlumesL, false, 1f);
+            SetPlumes(_h.sidePlumesR, false, 1f);
+            SetPlumes(_h.obPlumes, false, 1f);
+        }
+
         private static void SetPlumes(List<GameObject> plumes, bool active, float scaleMul)
         {
+            if (plumes == null) return;
             for (int i = 0; i < plumes.Count; i++)
             {
                 var p = plumes[i];
                 if (p == null) continue;
                 if (p.activeSelf != active) p.SetActive(active);
-                if (active) p.transform.localScale = Vector3.one * scaleMul;
+                if (active)
+                {
+                    p.transform.localScale = Vector3.one * scaleMul;
+                }
+                else
+                {
+                    var pss = p.GetComponentsInChildren<ParticleSystem>(true);
+                    for (int k = 0; k < pss.Length; k++)
+                    {
+                        if (pss[k] != null) pss[k].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                    }
+                }
             }
         }
     }

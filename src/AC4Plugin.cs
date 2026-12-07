@@ -1,3 +1,4 @@
+using System.Collections;
 using System.IO;
 using System.Reflection;
 using BepInEx;
@@ -7,7 +8,7 @@ using UnityEngine;
 
 namespace ArmoredCore4NO
 {
-    [BepInPlugin("com.user.armoredcore4no", "Armored Core 4 NEXT NO", "1.0.0")]
+    [BepInPlugin("com.user.armoredcore4no", "Armored Core 4 NEXT NO", "0.2.0")]
     public class AC4Plugin : BaseUnityPlugin
     {
         public static AC4Plugin Instance { get; private set; }
@@ -22,7 +23,7 @@ namespace ArmoredCore4NO
             Instance = this;
             Log = Logger;
             PluginDir = Path.GetDirectoryName(Info?.Location ?? Assembly.GetExecutingAssembly().Location);
-            AssetsDir = Path.Combine(PluginDir, "Assets");
+            AssetsDir = ResolveAssetsDir(PluginDir);
 
             AC4BinaryLoader.Init(AssetsDir);
             AC4Catalog.Load(AssetsDir);
@@ -32,17 +33,36 @@ namespace ArmoredCore4NO
 
             var harmony = new Harmony("com.user.armoredcore4no");
             harmony.PatchAll();
+            AC4TargetingPatches.ApplyOptionalCompat(harmony);
 
+            AC4HUD.BindConfig(Config);
             EnsureHost();
 
-            Log.LogInfo("Armored Core 4 NEXT Integration initialized! Controls: [F8 / Home] Garage | [F9 / Ins] Deploy NEXT.");
+            Log.LogInfo($"Armored Core 4 NEXT Integration initialized (Assets={AssetsDir})! Controls: [Shift+7] Garage | [Shift+8] Deploy NEXT | [F5] Cycle HUD.");
+        }
+
+        private static string ResolveAssetsDir(string pluginDir)
+        {
+            string primary = Path.Combine(pluginDir, "Assets");
+            if (File.Exists(Path.Combine(primary, "catalog.json")))
+                return primary;
+
+            string desktopFallback = Path.Combine(System.Environment.GetFolderPath(System.Environment.SpecialFolder.DesktopDirectory), "ArmoredCore4NO", "Assets");
+            if (File.Exists(Path.Combine(desktopFallback, "catalog.json")))
+            {
+                Log?.LogWarning($"Assets missing in plugin folder; using fallback at {desktopFallback}");
+                return desktopFallback;
+            }
+            return primary;
         }
 
         private void Update()
         {
-            if (_hostObj == null)
+            if (_hostObj == null || _hostObj.GetComponent<AC4HUD>() == null || _hostObj.GetComponent<AC4GarageUI>() == null)
             {
                 Log?.LogWarning("AC4_RuntimeHost was cleaned up; recreating persistent host.");
+                if (_hostObj != null) Destroy(_hostObj);
+                _hostObj = null;
                 EnsureHost();
             }
         }
@@ -51,11 +71,19 @@ namespace ArmoredCore4NO
         {
             if (_hostObj != null) return;
             _hostObj = new GameObject("AC4_RuntimeHost");
+            _hostObj.hideFlags = HideFlags.DontSave;
             DontDestroyOnLoad(_hostObj);
-            _hostObj.hideFlags = HideFlags.HideAndDontSave;
             _hostObj.AddComponent<AC4Runner>();
             _hostObj.AddComponent<AC4HUD>();
             _hostObj.AddComponent<AC4GarageUI>();
+        }
+
+        public static Coroutine StartManagedCoroutine(IEnumerator routine)
+        {
+            if (routine == null || Instance == null) return null;
+            Instance.EnsureHost();
+            var runner = Instance._hostObj?.GetComponent<AC4Runner>();
+            return runner != null ? runner.StartCoroutine(routine) : null;
         }
     }
 
@@ -69,6 +97,12 @@ namespace ArmoredCore4NO
         private void Update()
         {
             AC4Session.Tick();
+        }
+
+        private void LateUpdate()
+        {
+            if (CameraStateManager.i == null && AC4Camera.Active)
+                AC4Camera.UpdateCamera();
         }
 
         private void OnApplicationQuit()
@@ -89,6 +123,7 @@ namespace ArmoredCore4NO
                     : 35000;
                 AC4SaveData.Current.credits += reward;
                 AC4SaveData.MarkDirty();
+                AC4TargetingPatches.NotifyAcesHighKill(__instance, AC4Session.PlayerFaction);
             }
         }
     }

@@ -26,6 +26,10 @@ namespace ArmoredCore4NO
         public float aaCooldown;
         public const float AACooldownMax = 10f;
 
+        public float flareCooldown;
+        public float flareCooldownMax = 6.5f;
+        public bool autoFlareEnabled = true;
+
         private float _paSparkCooldown;
         private Color _paColor = new Color(0.25f, 1f, 0.72f);
 
@@ -44,6 +48,11 @@ namespace ArmoredCore4NO
             paBroken = false;
             paBreakCooldown = 0f;
             aaCooldown = 0f;
+            flareCooldown = 0f;
+            var lo = AC4SaveData.Current?.activeLoadout;
+            var shPart = lo != null ? AC4Catalog.GetPart("shoulder", lo.shoulderId) : null;
+            bool hasShoulderFlares = shPart != null && ((shPart.subCategory ?? "").Contains("FLARE") || shPart.weapon?.dispType == "FLARE");
+            flareCooldownMax = hasShoulderFlares ? 4.2f : 6.5f;
             _paSparkCooldown = 0f;
             _paColor = Color.Lerp(eyeColor ?? new Color(0.25f, 1f, 0.72f), new Color(0.22f, 1f, 0.70f), 0.55f);
         }
@@ -51,6 +60,7 @@ namespace ArmoredCore4NO
         public void Tick(float dt, bool usingOB, bool drainingEn)
         {
             if (aaCooldown > 0f) aaCooldown = Mathf.Max(0f, aaCooldown - dt);
+            if (flareCooldown > 0f) flareCooldown = Mathf.Max(0f, flareCooldown - dt);
             if (_paSparkCooldown > 0f) _paSparkCooldown = Mathf.Max(0f, _paSparkCooldown - dt);
 
             // EN Regeneration (reduced during continuous boost drain)
@@ -106,7 +116,8 @@ namespace ArmoredCore4NO
                 {
                     paBroken = true;
                     paBreakCooldown = 4.2f;
-                    AC4VfxBank.SpawnExplosion(transform.position + Vector3.up * 5f, 1.4f, _paColor);
+                    AC4VfxBank.SpawnPaHitSpark(transform.position + Vector3.up * 5f, _paColor, Vector3.up, isPaBreak: true);
+                    AC4SfxBank.PlayCue("se_fe", 10, transform.position, 0.85f);
                 }
 
                 float hullDmg = rawDamage - absorbed;
@@ -116,6 +127,13 @@ namespace ArmoredCore4NO
 
             currentAP = Mathf.Max(0f, currentAP - rawDamage);
             return rawDamage;
+        }
+
+        public bool TryTriggerPeriodicFlares()
+        {
+            if (flareCooldown > 0f) return false;
+            flareCooldown = flareCooldownMax;
+            return true;
         }
 
         public bool TryDischargeAssaultArmor(out float dischargePower)

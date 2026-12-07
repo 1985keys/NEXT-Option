@@ -252,6 +252,14 @@ namespace ArmoredCore4NO
                     float spdRatio = new Vector2(r.vel.x, r.vel.z).magnitude / 60f;
                     r.anim.UpdateMovementAndParts(lv, spdRatio, r.grounded, false, r.qbDir, r.overedBoost, false, lv.normalized, dt, 0f, false, r.qbSeq, r.boostActive);
                 }
+                AC4SfxBank.SetLoop(
+                    r.handles.root, "net_boost", "se_booster", 10,
+                    r.boostActive && !r.overedBoost && r.vel.sqrMagnitude > 16f,
+                    targetVolume: 0.48f, pitch: 1.02f, fadeSpeed: 8f, is2D: false, minDist: 25f, maxDist: 650f);
+                AC4SfxBank.SetLoop(
+                    r.handles.root, "net_ob", "se_booster", 13,
+                    r.overedBoost,
+                    targetVolume: 0.72f, pitch: 1.06f, fadeSpeed: 8f, is2D: false, minDist: 25f, maxDist: 850f);
             }
         }
 

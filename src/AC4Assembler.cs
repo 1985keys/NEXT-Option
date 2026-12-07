@@ -1,5 +1,7 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using UnityEngine;
 
 namespace ArmoredCore4NO
@@ -51,6 +53,115 @@ namespace ArmoredCore4NO
 
     public static class AC4Assembler
     {
+        public static IEnumerator AssembleAsync(AC4Loadout lo, bool withColliders, Action<AC4AssemblyHandles> onComplete, float frameBudgetMs = 2.0f)
+        {
+            if (lo == null)
+            {
+                onComplete?.Invoke(null);
+                yield break;
+            }
+
+            var meshIds = CollectLoadoutMeshIds(lo);
+            var diskTask = AC4BinaryLoader.PreloadMeshBytesAsync(meshIds);
+            while (!diskTask.IsCompleted)
+                yield return null;
+
+            var sw = Stopwatch.StartNew();
+            var texPrefixes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < meshIds.Count; i++)
+            {
+                var mdl = AC4BinaryLoader.LoadMesh(meshIds[i]);
+                if (mdl != null)
+                {
+                    for (int s = 0; s < mdl.submeshes.Count; s++)
+                    {
+                        if (!string.IsNullOrEmpty(mdl.submeshes[s].texPrefix))
+                            texPrefixes.Add(mdl.submeshes[s].texPrefix);
+                    }
+                }
+                if (sw.Elapsed.TotalMilliseconds >= frameBudgetMs && i + 1 < meshIds.Count)
+                {
+                    yield return null;
+                    sw.Restart();
+                }
+            }
+
+            yield return AC4Colorizer.PrewarmPaintedTexturesCoroutine(texPrefixes, lo.colors, frameBudgetMs);
+
+            yield return null;
+            var handles = Assemble(lo, withColliders);
+            onComplete?.Invoke(handles);
+        }
+
+        private static List<string> CollectLoadoutMeshIds(AC4Loadout lo)
+        {
+            var list = new List<string>(24);
+            void Add(string id)
+            {
+                if (!string.IsNullOrEmpty(id) && !list.Contains(id)) list.Add(id);
+            }
+
+            var hd = AC4Catalog.GetPartOrDefault("head", lo.headId);
+            var cr = AC4Catalog.GetPartOrDefault("core", lo.coreId);
+            var am = AC4Catalog.GetPartOrDefault("arms", lo.armsId);
+            var lg = AC4Catalog.GetPartOrDefault("legs", lo.legsId);
+            var bs = AC4Catalog.GetPartOrDefault("booster", lo.boosterId);
+            var armR = AC4Catalog.GetPart("arm_unit", lo.armUnitRId);
+            var armL = AC4Catalog.GetPart("arm_unit", lo.armUnitLId);
+            var backR = AC4Catalog.GetPart("back_unit", lo.backUnitRId);
+            var backL = AC4Catalog.GetPart("back_unit", lo.backUnitLId);
+            var sh = AC4Catalog.GetPart("shoulder", lo.shoulderId);
+
+            Add(lg?.meshId);
+            Add(cr?.meshId);
+            Add(hd?.meshId);
+            if (hd != null)
+            {
+                int eyeId = string.Equals(hd.meshId, "hd1010", StringComparison.OrdinalIgnoreCase)
+                    ? 352
+                    : (hd.monoeyeSfx > 0 ? hd.monoeyeSfx : 350);
+                Add($"sfx_s{eyeId:D4}");
+            }
+            Add(am?.meshId);
+            if (!am?.isWeaponArm ?? true)
+            {
+                Add(armR?.meshIdR);
+                Add(armL?.meshIdL);
+            }
+            Add(backR?.meshIdR);
+            Add(backL?.meshIdL);
+            Add(sh?.meshId);
+            Add(bs?.meshId);
+
+            if (lo.stabilizers != null)
+            {
+                AddStabMesh(lo.stabilizers, "headTop", "sub_head_top", false, false, false, list);
+                AddStabMesh(lo.stabilizers, "headSideR", "sub_head_side", false, true, false, list);
+                AddStabMesh(lo.stabilizers, "headSideL", "sub_head_side", true, false, false, list);
+                AddStabMesh(lo.stabilizers, "coreUpperR", "sub_core_upper", false, true, false, list);
+                AddStabMesh(lo.stabilizers, "coreUpperL", "sub_core_upper", true, false, false, list);
+                AddStabMesh(lo.stabilizers, "coreLowerR", "sub_core_lower", false, true, false, list);
+                AddStabMesh(lo.stabilizers, "coreLowerL", "sub_core_lower", true, false, false, list);
+                AddStabMesh(lo.stabilizers, "armsR", "sub_arms", false, true, false, list);
+                AddStabMesh(lo.stabilizers, "armsL", "sub_arms", true, false, false, list);
+                AddStabMesh(lo.stabilizers, "legsBack", "sub_legs_back", false, false, false, list);
+                AddStabMesh(lo.stabilizers, "legsUpperR", "sub_legs_upper", false, true, false, list);
+                AddStabMesh(lo.stabilizers, "legsUpperL", "sub_legs_upper", true, false, false, list);
+                AddStabMesh(lo.stabilizers, "legsMidR", "sub_legs_middle", false, true, false, list);
+                AddStabMesh(lo.stabilizers, "legsMidL", "sub_legs_middle", true, false, false, list);
+            }
+            return list;
+        }
+
+        private static void AddStabMesh(Dictionary<string, int> stabs, string key, string cat, bool useL, bool useR, bool backVar, List<string> dst)
+        {
+            if (!stabs.TryGetValue(key, out int pid) || pid <= 0) return;
+            var def = AC4Catalog.GetPart(cat, pid);
+            if (def == null) return;
+            string mid = backVar ? (useR ? def.meshIdRB : def.meshIdLB) : (useR ? def.meshIdR : (useL ? def.meshIdL : def.meshId));
+            if (!string.IsNullOrEmpty(mid) && !dst.Contains(mid)) dst.Add(mid);
+        }
+
         public static AC4AssemblyHandles Assemble(AC4Loadout lo, bool withColliders = true)
         {
             var h = new AC4AssemblyHandles();
@@ -94,17 +205,47 @@ namespace ArmoredCore4NO
             }
 
             // 4. Mount Head onto Head bone (aligned with Core's head dummy refId=4 when available)
-            Transform headBoneT = GetBone(h, "head", coreBoneT);
+            if (!h.motionBones.TryGetValue("head", out Transform headBoneT) || headBoneT == null)
+            {
+                var hGo = new GameObject("head");
+                hGo.transform.SetParent(coreBoneT, false);
+                hGo.transform.localPosition = new Vector3(0f, 1.78f, 0f);
+                h.motionBones["head"] = headBoneT = hGo.transform;
+            }
             if (coreInst != null && TryFindDummyLocal(coreInst, 4, out Vector3 headSock, out _))
                 headBoneT.localPosition = headSock;
+            headBoneT.localScale = Vector3.one;
             h.boneRestPos["head"] = headBoneT.localPosition;
             if (hd != null)
             {
                 var hdInst = SpawnPartModel("head", hd.meshId, headBoneT, Vector3.zero, Quaternion.identity, lo.colors, true, false, handles: h);
                 if (hdInst != null)
                 {
+                    foreach (var r in hdInst.renderers)
+                    {
+                        if (r != null)
+                        {
+                            r.enabled = true;
+                            r.forceRenderingOff = false;
+                            r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.On;
+                            r.gameObject.layer = 0;
+                        }
+                    }
                     h.parts["head"] = hdInst;
                     MountHeadMonoeye(h, hd, hdInst, headBoneT, lo.colors);
+                    if (hdInst.renderers.Count == 0)
+                        AC4Plugin.Log?.LogWarning($"AC4Assembler: head '{hd.meshId}' spawned with 0 renderers!");
+                    else if (withColliders && hdInst.renderers[0] != null)
+                    {
+                        var r0 = hdInst.renderers[0];
+                        var mf0 = r0.GetComponent<MeshFilter>();
+                        var mat0 = r0.sharedMaterial;
+                        AC4Plugin.Log?.LogInfo($"AC4Assembler: head '{hd.meshId}' rends={hdInst.renderers.Count} verts={(mf0?.sharedMesh != null ? mf0.sharedMesh.vertexCount : 0)} shader='{(mat0?.shader != null ? mat0.shader.name : "null")}' pass={mat0?.shader?.passCount ?? -1} q={(mat0 != null ? mat0.renderQueue : -1)} bounds={r0.bounds.size}");
+                    }
+                }
+                else
+                {
+                    AC4Plugin.Log?.LogWarning($"AC4Assembler: failed to load head mesh '{hd.meshId}'!");
                 }
             }
 
@@ -568,7 +709,11 @@ namespace ArmoredCore4NO
                 }
                 else
                 {
-                    mr.sharedMaterial = AC4Colorizer.GetMaterial(sm.texPrefix, sm.alphaBlend, colors);
+                    mr.sharedMaterial = AC4Colorizer.GetMaterial(
+                        sm.texPrefix,
+                        sm.alphaBlend,
+                        colors,
+                        doubleSided: string.Equals(slot, "head", StringComparison.OrdinalIgnoreCase));
                 }
                 inst.renderers.Add(mr);
             }

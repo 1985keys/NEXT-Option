@@ -279,10 +279,20 @@ namespace ArmoredCore4NO
         public AC4ColorConfig colors = new AC4ColorConfig();
     }
 
+    public enum AC4Difficulty
+    {
+        Easy = 0,
+        Normal = 1,
+        Hard = 2,
+        Raven = 3
+    }
+
     public class AC4Specs
     {
         public int totalAP;
         public int totalWeight;
+        public int bodyWeight;
+        public int stabilizerWeight;
         public int maxPayload;
         public int totalEnDrain;
         public int enOutput;
@@ -305,6 +315,18 @@ namespace ArmoredCore4NO
         public float backQbThrust;
         public float obCruiseThrust;
         public float obBurstThrust;
+        public float obMaxSpeed;
+        public float obBurstSpeed;
+        public float weightRatio;
+        public float enLoadRatio;
+        public float enEfficiency;
+        public float cogRawX;
+        public float cogRawZ;
+        public float cogX;
+        public float cogZ;
+        public float cogOffset;
+        public float stabilityFactor;
+        public float weaponStability;
         public int lockMax;
         public float lockRange;
         public float lockTime;

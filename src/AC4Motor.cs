@@ -38,6 +38,7 @@ namespace ArmoredCore4NO
         private float _stepSfxTimer;
         private Vector3 _qbVel;
         private bool _wasGrounded = true;
+        private bool _wasBoostThrusting;
 
         private static readonly RaycastHit[] _rayHits = new RaycastHit[32];
         private static readonly Collider[] _overlapCols = new Collider[24];
@@ -45,6 +46,7 @@ namespace ArmoredCore4NO
 
         public bool JustLanded { get; private set; }
         public float TurnDeltaDeg { get; private set; }
+        public float AltAboveGround => _altAboveGround;
 
         public void Init(AC4AssemblyHandles handles, AC4Animator animator, AC4Resources resources, AC4Specs specs)
         {
@@ -76,6 +78,8 @@ namespace ArmoredCore4NO
             bool qbTap = false;
             bool obToggle = false;
             bool aaTrigger = false;
+            bool flareTrigger = false;
+            bool autoFlareToggle = false;
             bool toggleBoost = false;
 
             if (playerControlled && !AC4GarageUI.IsOpen)
@@ -88,15 +92,36 @@ namespace ArmoredCore4NO
                 qbTap = Input.GetKeyDown(KeyCode.LeftShift) || Input.GetKeyDown(KeyCode.RightShift);
                 obToggle = Input.GetKeyDown(KeyCode.B);
                 aaTrigger = Input.GetKeyDown(KeyCode.X);
+                flareTrigger = Input.GetKeyDown(KeyCode.V);
+                autoFlareToggle = Input.GetKeyDown(KeyCode.C);
                 toggleBoost = Input.GetKeyDown(KeyCode.G);
                 if (Input.GetKeyDown(KeyCode.K)) Unstuck();
             }
 
+            if (autoFlareToggle)
+            {
+                _res.autoFlareEnabled = !_res.autoFlareEnabled;
+                AC4Session.SetToast($"AUTO-FLARES: {(_res.autoFlareEnabled ? "ON [V: Manual]" : "OFF [V: Manual]")}", 2.0f);
+            }
+            if (playerControlled && !AC4GarageUI.IsOpen)
+            {
+                bool autoNeed = _res.autoFlareEnabled && AC4Session.PlayerUnit != null && AC4Session.PlayerUnit.HasIncomingMissileAlert;
+                if ((flareTrigger || autoNeed) && _res.TryTriggerPeriodicFlares())
+                {
+                    AC4Session.PlayerWeapons?.DeployBuiltInFlares();
+                }
+            }
+
             if (toggleBoost) boostActive = !boostActive;
 
-            // Smooth yaw turn toward camera aim
+            float enCostMult = (_specs.enDeficit || _specs.enEfficiency <= 0f)
+                ? 1.40f
+                : Mathf.Clamp(1.06f / _specs.enEfficiency, 0.80f, 1.40f);
+            float enPerfThrustMult = _specs.enDeficit ? 0.62f : Mathf.Clamp(0.75f + 0.27f * _specs.enEfficiency, 0.65f, 1.10f);
+
+            // Smooth yaw turn toward camera aim (degraded when unstabilized or overweight)
             float turnDiff = Mathf.DeltaAngle(yawDeg, aimYawDeg);
-            float turnRate = _specs.turnSpeedDeg * (qbTap ? 1.85f : 1.0f);
+            float turnRate = _specs.turnSpeedDeg * (qbTap ? 1.85f : (isOveredBoosting ? 1.65f : 1.0f));
             float yawStep = Mathf.Clamp(turnDiff, -turnRate * dt, turnRate * dt);
             TurnDeltaDeg = dt > 1e-4f ? yawStep / dt : 0f;
             yawDeg += yawStep;
@@ -106,7 +131,8 @@ namespace ArmoredCore4NO
             float preSurfaceY = FindSurfaceY(transform.position, isGrounded ? 2.2f : 1.6f);
             _altAboveGround = transform.position.y - preSurfaceY;
             // Hysteresis prevents idle <-> air flicker on rolling hills!
-            bool nowGrounded = !jumpHeld && (_wasGrounded ? _altAboveGround <= 1.35f : _altAboveGround <= 0.45f) && velocity.y <= 3.5f;
+            bool obTakeoff = isOveredBoosting && obChargeTimer <= 0f && aimPitchDeg < -2.5f;
+            bool nowGrounded = !jumpHeld && !obTakeoff && (_wasGrounded ? _altAboveGround <= 1.35f : _altAboveGround <= 0.45f) && velocity.y <= 3.5f;
             JustLanded = nowGrounded && !_wasGrounded && velocity.y < -6f;
             isGrounded = nowGrounded;
             _wasGrounded = nowGrounded;
@@ -148,7 +174,7 @@ namespace ArmoredCore4NO
             {
                 bool isSecondStage = secondStageWindow > 0f && secondStageWindow < 0.22f;
                 float stageMul = isSecondStage ? 1.38f : 1.0f;
-                if (_res.ConsumeEN(4500f))
+                if (_res.ConsumeEN(4500f * enCostMult))
                 {
                     Vector2 in2 = new Vector2(strafe, fwd);
                     if (in2.sqrMagnitude < 0.05f) in2 = new Vector2(0f, 1f);
@@ -162,7 +188,7 @@ namespace ArmoredCore4NO
                     float basePower = qbDir == 0 ? _specs.mainQbThrust
                                     : qbDir == 1 ? _specs.backQbThrust
                                     : _specs.sideQbThrust;
-                    float qbSpeed = Mathf.Clamp(basePower * 0.0029f * stageMul, 75f, 195f);
+                    float qbSpeed = Mathf.Clamp(basePower * 0.0034f * stageMul * _specs.stabilityFactor, 85f, 290f);
 
                     Vector3 worldDir = transform.TransformDirection(new Vector3(in2.x, 0f, in2.y)).normalized;
                     _qbVel = worldDir * qbSpeed;
@@ -178,42 +204,65 @@ namespace ArmoredCore4NO
                     AC4VfxBank.SpawnQuickBoostBurst(transform.position + Vector3.up * 5.2f, -worldDir,
                         isSecondStage ? new Color(1f, 0.55f, 0.15f) : new Color(0.35f, 0.85f, 1.0f),
                         isSecondStage ? 1.55f : 1.15f);
-                    AC4SfxBank.PlayCue("se_booster", isSecondStage ? 9 : 3, transform.position, 0.9f);
+                    AC4SfxBank.PlayCue("se_booster", isSecondStage ? 9 : 3, transform.position, 0.85f, 1.0f, 35f, 900f, 0f, is2D: playerControlled);
                 }
             }
 
-            // Compute desired horizontal velocity
+            // Compute desired horizontal velocity (Mach 2 capped in Overed Boost for optimized light/balanced speed builds)
             Vector3 desiredLocalInput = new Vector3(strafe, jumpHeld ? 1f : 0f, fwd);
             boostInputDirLocal = boostActive ? desiredLocalInput : Vector3.zero;
             bool drainingEn = false;
 
             if (isOveredBoosting)
             {
+                float obPitch = Mathf.Clamp(aimPitchDeg, -60f, 60f);
+                Vector3 aimFwd3D = Quaternion.Euler(obPitch, aimYawDeg, 0f) * Vector3.forward;
                 if (obChargeTimer > 0f)
                 {
                     obChargeTimer -= dt;
                     if (obChargeTimer <= 0f)
                     {
-                        float burstSpd = Mathf.Clamp(_specs.obBurstThrust * 0.0042f, 130f, 250f);
-                        velocity += transform.forward * (burstSpd * 0.65f);
-                        AC4VfxBank.SpawnQuickBoostBurst(transform.position + Vector3.up * 5.2f, -transform.forward, new Color(0.25f, 1f, 0.72f), 2.3f);
-                        AC4SfxBank.PlayCue("se_booster", 13, transform.position, 0.95f);
+                        float burstSpd = Mathf.Clamp(_specs.obBurstSpeed, 340f, 680.6f);
+                        Vector3 launchDir = isGrounded && aimFwd3D.y < 0.02f
+                            ? new Vector3(aimFwd3D.x, 0f, aimFwd3D.z).normalized
+                            : aimFwd3D;
+                        velocity += launchDir * Mathf.Clamp(burstSpd * 0.48f, 160f, 340f);
+                        if (launchDir.y > 0.05f && isGrounded)
+                        {
+                            isGrounded = false;
+                            _wasGrounded = false;
+                        }
+                        AC4VfxBank.SpawnQuickBoostBurst(transform.position + Vector3.up * 5.2f, -launchDir, new Color(0.25f, 1f, 0.72f), 2.5f);
+                        AC4SfxBank.PlayCue("se_booster", 13, transform.position, 0.9f, 1.0f, 35f, 900f, 0f, is2D: playerControlled);
                     }
                 }
                 else
                 {
                     drainingEn = true;
-                    if (!_res.ConsumeEN(11500f * dt))
+                    if (!_res.ConsumeEN(10500f * enCostMult * dt))
                     {
                         isOveredBoosting = false;
                     }
                     else
                     {
-                        float cruise = Mathf.Clamp(_specs.obCruiseThrust * 0.0055f, 115f, 225f);
-                        Vector3 steerDir = (transform.forward + transform.right * (strafe * 0.38f)).normalized;
+                        float cruise = Mathf.Clamp(_specs.obMaxSpeed, 340f, 680.6f);
+                        // Unstabilized lateral CoG induces slight steering pull during Overed Boost
+                        float cogPull = Mathf.Abs(_specs.cogX) > 10f ? (_specs.cogX * 0.0022f) : 0f;
+                        Vector3 steerDir = (aimFwd3D + transform.right * (strafe * 0.34f * _specs.stabilityFactor + cogPull)).normalized;
+                        if (isGrounded && steerDir.y < 0f)
+                        {
+                            steerDir.y = 0f;
+                            if (steerDir.sqrMagnitude > 1e-4f) steerDir.Normalize();
+                        }
+                        else if (steerDir.y > 0.04f && isGrounded)
+                        {
+                            isGrounded = false;
+                            _wasGrounded = false;
+                        }
                         Vector3 targetVel = steerDir * cruise;
-                        velocity.x = Mathf.Lerp(velocity.x, targetVel.x, dt * 4.5f);
-                        velocity.z = Mathf.Lerp(velocity.z, targetVel.z, dt * 4.5f);
+                        if (jumpHeld) targetVel.y += 28f;
+                        float obAccelRate = Mathf.Lerp(2.2f, 3.8f, Mathf.Clamp01(_specs.weightRatio - 0.4f));
+                        velocity = Vector3.Lerp(velocity, targetVel, dt * obAccelRate);
                     }
                 }
             }
@@ -222,30 +271,42 @@ namespace ArmoredCore4NO
                 Vector3 moveWorld = transform.TransformDirection(new Vector3(strafe, 0f, fwd));
                 if (moveWorld.sqrMagnitude > 1f) moveWorld.Normalize();
 
-                float targetSpd = boostActive ? _specs.maxMoveSpeed : _specs.maxMoveSpeed * 0.28f;
-                if (boostActive && moveWorld.sqrMagnitude > 0.05f && !_res.ConsumeEN(2800f * dt))
-                    targetSpd = _specs.maxMoveSpeed * 0.45f; // fallback glide speed when EN starved
+                float targetSpd = (boostActive ? _specs.maxMoveSpeed : _specs.maxMoveSpeed * 0.28f) * enPerfThrustMult;
+                if (boostActive && moveWorld.sqrMagnitude > 0.05f && !_res.ConsumeEN(2800f * enCostMult * dt))
+                    targetSpd = _specs.maxMoveSpeed * 0.42f; // fallback glide speed when EN starved
                 else if (boostActive && moveWorld.sqrMagnitude > 0.05f)
                     drainingEn = true;
 
                 Vector3 targetH = moveWorld * targetSpd;
-                float accel = isGrounded ? 10.5f : 5.5f;
+                if (boostActive && _specs.cogOffset > 12f && moveWorld.sqrMagnitude > 0.05f)
+                {
+                    // CoG imbalance pulls boost drift unless countered by stabilizers
+                    Vector3 cogDrift = transform.TransformDirection(new Vector3(_specs.cogX * 0.0045f, 0f, _specs.cogZ * 0.0035f)) * targetSpd;
+                    targetH += cogDrift;
+                }
+                float wtAccel = Mathf.Clamp(_specs.weightRatio * 0.9f + 0.15f, 0.55f, 1.35f) * Mathf.Clamp(_specs.stabilityFactor, 0.65f, 1.10f);
+                float accel = (isGrounded ? 10.5f : 5.5f) * wtAccel;
                 velocity.x = Mathf.Lerp(velocity.x, targetH.x, dt * accel);
                 velocity.z = Mathf.Lerp(velocity.z, targetH.z, dt * accel);
             }
 
             // Vertical Booster / Jump / Gravity
-            if (jumpHeld && _res.ConsumeEN(5200f * dt))
+            if (jumpHeld && _res.ConsumeEN(5200f * enCostMult * dt))
             {
                 drainingEn = true;
-                float vertSpd = Mathf.Clamp(_specs.mainVertThrust * 0.0046f, 22f, 58f);
+                float vertSpd = Mathf.Clamp(_specs.mainVertThrust * 0.0046f * enPerfThrustMult, 18f, 64f);
                 if (isGrounded && velocity.y < 14f)
                 {
                     velocity.y = Mathf.Max(velocity.y, _specs.jumpSpeed * 0.65f);
                     isGrounded = false;
                     _wasGrounded = false;
                 }
-                velocity.y = Mathf.MoveTowards(velocity.y, vertSpd, dt * 62f);
+                if (!isOveredBoosting || obChargeTimer > 0f)
+                    velocity.y = Mathf.MoveTowards(velocity.y, vertSpd, dt * 62f * _specs.weightRatio);
+            }
+            else if (isOveredBoosting && obChargeTimer <= 0f)
+            {
+                if (isGrounded && velocity.y < 0f) velocity.y = 0f;
             }
             else if (isGrounded)
             {
@@ -260,7 +321,7 @@ namespace ArmoredCore4NO
             Vector3 sweptPos = MoveAndCollide(transform.position, ref velocity, dt);
             float probeTop = Mathf.Max(prevY, sweptPos.y) + (isGrounded ? 2.2f : 1.6f);
             float surfaceY = FindSurfaceY(new Vector3(sweptPos.x, probeTop - 1.6f, sweptPos.z), 1.6f);
-            if (isGrounded)
+            if (isGrounded && !(isOveredBoosting && obChargeTimer <= 0f && velocity.y > 2f))
             {
                 if (surfaceY < sweptPos.y - 2.6f)
                 {
@@ -292,8 +353,14 @@ namespace ArmoredCore4NO
                 transform.position = sweptPos;
             }
             _altAboveGround = transform.position.y - surfaceY;
+            if (playerControlled)
+                AC4Session.PlayerUnit?.SetVelocityAndAlt(velocity, _altAboveGround);
 
-            if (isGrounded && !boostActive && new Vector2(velocity.x, velocity.z).magnitude > 3f)
+            float horizSpd = new Vector2(velocity.x, velocity.z).magnitude;
+            bool isTank = string.Equals(_h?.motionBank, "ac_t_n", StringComparison.OrdinalIgnoreCase);
+            bool isQuad = (_h?.motionBank ?? "").StartsWith("ac_4", StringComparison.OrdinalIgnoreCase);
+
+            if (isGrounded && !boostActive && horizSpd > 3f && !isTank)
             {
                 _stepSfxTimer -= dt;
                 if (_stepSfxTimer <= 0f)
@@ -303,6 +370,47 @@ namespace ArmoredCore4NO
                 }
             }
 
+            float spdRatio = horizSpd / Mathf.Max(10f, _specs.maxMoveSpeed);
+            bool activeInput = Mathf.Abs(fwd) > 0.05f || Mathf.Abs(strafe) > 0.05f;
+            bool boostThrusting = playerControlled && !AC4GarageUI.IsOpen && !isOveredBoosting
+                && ((boostActive && (activeInput || !isGrounded || horizSpd > 6f)) || jumpHeld);
+            if (boostThrusting && !_wasBoostThrusting)
+                AC4SfxBank.PlayCue("se_booster", 2, transform.position, 0.50f, 1.0f, 35f, 900f, 0f, is2D: playerControlled);
+            _wasBoostThrusting = boostThrusting;
+
+            AC4SfxBank.SetLoop(
+                gameObject, "boost_glide", "se_booster", 10,
+                boostThrusting,
+                targetVolume: (activeInput || jumpHeld) ? 0.58f : 0.34f,
+                pitch: 0.95f + Mathf.Clamp01(spdRatio) * 0.14f,
+                fadeSpeed: 8f,
+                is2D: playerControlled,
+                dopplerLevel: 0f);
+            AC4SfxBank.SetLoop(
+                gameObject, "ob_charge", "se_ac", 2,
+                playerControlled && !AC4GarageUI.IsOpen && isOveredBoosting && obChargeTimer > 0f,
+                targetVolume: 0.58f, pitch: 1.08f, fadeSpeed: 14f, is2D: true, dopplerLevel: 0f);
+            AC4SfxBank.SetLoop(
+                gameObject, "ob_cruise", "se_booster", 13,
+                playerControlled && !AC4GarageUI.IsOpen && isOveredBoosting && obChargeTimer <= 0f,
+                targetVolume: 0.62f, pitch: 0.98f + Mathf.Clamp01(spdRatio) * 0.10f, fadeSpeed: 10f, is2D: true, dopplerLevel: 0f);
+            AC4SfxBank.SetLoop(
+                gameObject, "ground_drive", "se_ac", isTank ? 28 : 34,
+                playerControlled && !AC4GarageUI.IsOpen && isGrounded && !boostActive && !jumpHeld && horizSpd > 3f && (isTank || isQuad),
+                targetVolume: isTank ? 0.48f : 0.22f,
+                pitch: 0.88f + Mathf.Clamp01(spdRatio) * 0.24f,
+                fadeSpeed: 8f,
+                is2D: playerControlled,
+                dopplerLevel: 0f);
+            AC4SfxBank.SetLoop(
+                gameObject, "reactor_idle", "se_ac", 34,
+                playerControlled && !AC4GarageUI.IsOpen && !isOveredBoosting,
+                targetVolume: 0.13f,
+                pitch: 0.94f + Mathf.Clamp01(spdRatio) * 0.08f,
+                fadeSpeed: 5f,
+                is2D: playerControlled,
+                dopplerLevel: 0f);
+
             _res.Tick(dt, isOveredBoosting, drainingEn);
 
             if (_anim != null)
@@ -310,7 +418,6 @@ namespace ArmoredCore4NO
                 _anim.aimPitchDeg = aimPitchDeg;
                 _anim.aimYawOffsetDeg = Mathf.DeltaAngle(yawDeg, aimYawDeg);
                 Vector3 localVel = transform.InverseTransformDirection(velocity);
-                float spdRatio = new Vector2(velocity.x, velocity.z).magnitude / Mathf.Max(10f, _specs.maxMoveSpeed);
                 _anim.UpdateMovementAndParts(localVel, spdRatio, isGrounded, isQuickBoosting, qbDir, isOveredBoosting, aaTrigger, boostInputDirLocal, dt, TurnDeltaDeg, JustLanded, qbTriggerSeq, boostActive);
             }
         }
@@ -402,7 +509,7 @@ namespace ArmoredCore4NO
 
             if (move.sqrMagnitude > 1e-8f)
             {
-                int steps = Mathf.Clamp(Mathf.CeilToInt(move.magnitude / 1.25f), 1, 12);
+                int steps = Mathf.Clamp(Mathf.CeilToInt(move.magnitude / 1.4f), 1, 20);
                 Vector3 stepVec = move / steps;
 
                 for (int s = 0; s < steps; s++)

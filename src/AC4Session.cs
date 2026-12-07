@@ -134,8 +134,16 @@ namespace ArmoredCore4NO
         private static Aircraft _prevAircraft;
         private static string _toastMsg;
         private static float _toastTimer;
+        private static bool _wasGamePaused;
+        private static bool _autoDeboardedForPause;
 
         public static string CurrentToast => _toastTimer > 0f ? _toastMsg : null;
+
+        public static bool IsGamePausedNow()
+        {
+            return (GameManager.gameState == GameState.SinglePlayer || GameManager.gameState == GameState.Multiplayer)
+                && (GameplayUI.GameIsPaused || Time.timeScale <= 0.001f);
+        }
 
         public static void SetToast(string msg, float sec = 4.0f)
         {
@@ -170,16 +178,55 @@ namespace ArmoredCore4NO
 
             try
             {
-                if (Input.GetKeyDown(KeyCode.F8) || Input.GetKeyDown(KeyCode.Home))
+                bool isPaused = IsGamePausedNow();
+                if (isPaused && !_wasGamePaused)
+                {
+                    _wasGamePaused = true;
+                    if (!AC4GarageUI.IsOpen && PlayerNext != null && PlayerNext.activeInHierarchy)
+                    {
+                        if (IsPiloting)
+                        {
+                            _autoDeboardedForPause = true;
+                            EnterPausedFreeCam(silent: true);
+                        }
+                        else
+                        {
+                            PlayerAnimator?.DisableAllPlumes();
+                            AC4VfxBank.DespawnAllTransientParticles(clearAllUnitPlumes: true);
+                        }
+                    }
+                }
+                else if (!isPaused && _wasGamePaused)
+                {
+                    _wasGamePaused = false;
+                    if (_autoDeboardedForPause)
+                    {
+                        _autoDeboardedForPause = false;
+                        if (!AC4GarageUI.IsOpen && PlayerNext != null && PlayerNext.activeInHierarchy)
+                        {
+                            IsPiloting = true;
+                            if (SceneSingleton<DynamicMap>.i != null && (SceneSingleton<CombatHUD>.i == null || SceneSingleton<CombatHUD>.i.aircraft == null))
+                                SceneSingleton<DynamicMap>.i.Minimize();
+                            SyncFlightControlsAndCursor();
+                            AC4Camera.UpdateCamera();
+                        }
+                    }
+                }
+
+                bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                if (shiftHeld && (Input.GetKeyDown(KeyCode.Alpha7) || Input.GetKeyDown(KeyCode.Keypad7)))
                 {
                     AC4GarageUI.Toggle();
                 }
-                if (Input.GetKeyDown(KeyCode.F9) || Input.GetKeyDown(KeyCode.Insert))
+                if (shiftHeld && (Input.GetKeyDown(KeyCode.Alpha8) || Input.GetKeyDown(KeyCode.Keypad8)))
                 {
-                    ToggleDeployOrBoard();
+                    if (GameManager.gameState == GameState.Menu || GameManager.gameState == GameState.Uninitialized)
+                        SetToast("NEXT READY! Start a mission to deploy with Shift+8.", 3.5f);
+                    else
+                        ToggleDeployOrBoard();
                 }
 
-                if (PlayerNext != null && PlayerNext.activeInHierarchy && PlayerMotor != null)
+                if (!isPaused && PlayerNext != null && PlayerNext.activeInHierarchy && PlayerMotor != null)
                 {
                     float dt = Time.deltaTime;
                     if (IsPiloting)
@@ -196,8 +243,11 @@ namespace ArmoredCore4NO
                             Cursor.visible = true;
                         }
 
-                        PlayerFCS?.UpdateFCS(dt, AC4Camera.MainCam);
+                        // Step movement & camera BEFORE FCS & weapons so aim, muzzle bones, and reticle are 100% synced at Mach 2
                         PlayerMotor.Step(dt, AC4Camera.YawDeg, AC4Camera.PitchDeg, true);
+                        Physics.SyncTransforms();
+                        AC4Camera.UpdateCamera();
+                        PlayerFCS?.UpdateFCS(dt, AC4Camera.MainCam);
                         PlayerWeapons?.Step(dt, true);
                         AC4EnemyManager.TickEncounterRoll(dt);
 
@@ -232,21 +282,38 @@ namespace ArmoredCore4NO
 
         public static void ToggleDeployOrBoard()
         {
+            if (IsGamePausedNow())
+            {
+                if (PlayerNext != null)
+                {
+                    if (IsPiloting)
+                        _autoDeboardedForPause = true;
+                    EnterPausedFreeCam(silent: true);
+                }
+                return;
+            }
             if (IsPiloting)
             {
+                _autoDeboardedForPause = false;
                 DismountOnly();
                 return;
             }
             if (GameManager.gameState == GameState.Menu || GameManager.gameState == GameState.Uninitialized)
             {
-                SetToast("Enter any mission / Free Flight first, then press F9 (or Ins) to deploy NEXT!");
+                SetToast("Enter any mission / Free Flight first, then press Shift+8 to deploy NEXT!");
                 return;
+            }
+            if (AC4GarageUI.IsOpen)
+            {
+                AC4GarageUI.CloseWithoutRebuild();
             }
             if (PlayerNext != null)
             {
+                _autoDeboardedForPause = false;
                 BoardExistingPlayerNext();
                 return;
             }
+            _autoDeboardedForPause = false;
             SpawnAndBoardPlayerNext();
         }
 
@@ -331,7 +398,7 @@ namespace ArmoredCore4NO
             PlayerMotor.Init(PlayerHandles, PlayerAnimator, PlayerResources, PlayerSpecs);
 
             PlayerWeapons = root.AddComponent<AC4Weapons>();
-            PlayerWeapons.Init(PlayerHandles, PlayerAnimator, PlayerResources, PlayerFCS, PlayerMotor, lo);
+            PlayerWeapons.Init(PlayerHandles, PlayerAnimator, PlayerResources, PlayerFCS, PlayerMotor, lo, PlayerSpecs);
 
             GameManager.GetLocalPlayer<NuclearOption.Networking.Player>(out var localPlayer);
             FactionHQ hq = PlayerFaction ?? localPlayer?.HQ;
@@ -377,7 +444,7 @@ namespace ArmoredCore4NO
             AC4Plugin.Log.LogInfo($"Deployed AC4 NEXT '{lo.name}' at {pos} (AP={PlayerSpecs.totalAP}, PA={PlayerSpecs.paMax:F0}, piloting={boardImmediately})");
         }
 
-        public static void DismountOnly()
+        public static void EnterPausedFreeCam(bool silent = true)
         {
             IsPiloting = false;
             if (PlayerMotor != null)
@@ -386,17 +453,82 @@ namespace ArmoredCore4NO
                 PlayerMotor.isQuickBoosting = false;
                 PlayerMotor.obChargeTimer = 0f;
             }
+            PlayerAnimator?.DisableAllPlumes();
+            AC4VfxBank.DespawnAllTransientParticles(clearAllUnitPlumes: true);
+            PlayerNext?.GetComponent<AC4LoopAudioHost>()?.StopAll();
+
+            if (PlayerNext != null)
+            {
+                PlayerNext.SetActive(true);
+                var cam = CameraStateManager.i;
+                if (cam != null && cam.freeState != null && (cam.currentState != cam.freeState || cam.followingUnit != null))
+                {
+                    Vector3 aimTarget = PlayerNext.transform.position + Vector3.up * 5.2f;
+                    Vector3 camPos = cam.mainCamera != null ? cam.mainCamera.transform.position : cam.transform.position;
+                    float dist = Vector3.Distance(camPos, aimTarget);
+                    Quaternion camRot;
+                    if (dist < 2.5f || dist > 55f)
+                    {
+                        Vector3 fallbackPos = aimTarget - PlayerNext.transform.forward * 18f + Vector3.up * 3.5f;
+                        camRot = Quaternion.LookRotation((aimTarget - fallbackPos).normalized, Vector3.up);
+                        dist = 18.5f;
+                    }
+                    else
+                    {
+                        camRot = Quaternion.LookRotation((aimTarget - camPos).normalized, Vector3.up);
+                    }
+                    cam.FocusPosition(aimTarget, camRot, dist);
+                }
+            }
+
+            if (Cursor.lockState == CursorLockMode.Locked && (SceneSingleton<GameplayUI>.i == null || SceneSingleton<GameplayUI>.i.menuCanvas == null || SceneSingleton<GameplayUI>.i.menuCanvas.enabled))
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+            }
+            SyncFlightControlsAndCursor();
+            AC4SaveData.FlushNowIfDirty();
+            if (!silent)
+                SetToast("EXITED NEXT (FREE CAM). Press Shift+8 or Resume to continue.");
+        }
+
+        public static void DismountOnly()
+        {
+            if (IsGamePausedNow())
+            {
+                EnterPausedFreeCam(silent: true);
+                return;
+            }
+
+            IsPiloting = false;
+            _autoDeboardedForPause = false;
+            if (PlayerMotor != null)
+            {
+                PlayerMotor.isOveredBoosting = false;
+                PlayerMotor.isQuickBoosting = false;
+                PlayerMotor.obChargeTimer = 0f;
+            }
+            PlayerAnimator?.DisableAllPlumes();
+            AC4VfxBank.ClearHandlesParticlesAndPlumes(PlayerHandles);
+            PlayerNext?.GetComponent<AC4LoopAudioHost>()?.StopAll();
+
             Aircraft retAc = _prevAircraft;
             if (retAc == null && GameManager.GetLocalAircraft(out var localAc))
                 retAc = localAc;
-            if (retAc != null)
+            if (retAc != null && !retAc.disabled)
             {
                 CameraStateManager.i?.SetFollowingUnit(retAc);
                 if (CombatHUD.i != null) CombatHUD.i.SetAircraft(retAc);
             }
+            else if (PlayerNext != null && CameraStateManager.i != null)
+            {
+                Vector3 aimTarget = PlayerNext.transform.position + Vector3.up * 5.2f;
+                Vector3 fallbackPos = aimTarget - PlayerNext.transform.forward * 18f + Vector3.up * 3.5f;
+                CameraStateManager.i.FocusPosition(aimTarget, Quaternion.LookRotation((aimTarget - fallbackPos).normalized, Vector3.up), 18.5f);
+            }
             SyncFlightControlsAndCursor();
             AC4SaveData.FlushNowIfDirty();
-            SetToast("EXITED NEXT (PARKED). Press F9 / Ins to re-board.");
+            SetToast("EXITED NEXT (PARKED). Press Shift+8 to re-board.");
         }
 
         public static void DismountToPrevious() => DismountOnly();
@@ -426,18 +558,95 @@ namespace ArmoredCore4NO
                 if (CombatHUD.i != null) CombatHUD.i.SetAircraft(retAc);
             }
             SyncFlightControlsAndCursor();
-            SetToast("NEXT destroyed. Press F9 / Ins to redeploy.");
+            SetToast("NEXT destroyed. Press Shift+8 to redeploy.");
         }
     }
 
-    public class AC4NextUnit : Unit
+    public class AC4NextUnit : Unit, IRadarReturn
     {
         public FactionHQ RecordedHQ { get; private set; }
         public bool IsLocalPlayerOwned { get; private set; }
+        public Vector3 CurrentVelocity { get; private set; }
 
         private GridSquare _nextGridSquare;
         private float _gridTimer;
+        private float _hqSpotTimer;
+        private float _ecmActiveTimer;
+        private float _flareIrTimer;
+        private float _lastMissileWarnTime = -99f;
+        private float _rwrToastCooldown;
+        private IRSource _flareIrSource;
+        private Transform _flareTransform;
         private bool _cleanedUp;
+
+        public bool HasActiveFlares => _flareIrTimer > 0f;
+        public bool HasIncomingMissileAlert => (Time.unscaledTime - _lastMissileWarnTime) < 0.75f;
+        public Vector3 ActiveFlareWorldPos => _flareTransform != null ? _flareTransform.position : (transform.position + transform.right * 28f);
+
+        public void NotifyIncomingMissile(Vector3 missilePos)
+        {
+            _lastMissileWarnTime = Time.unscaledTime;
+        }
+
+        public void SetVelocityAndAlt(Vector3 vel, float altAboveGround)
+        {
+            CurrentVelocity = vel;
+            speed = vel.magnitude;
+            // Keep radarAlt high enough (torso + thruster height >= 18m) so surface clutter never divides by 0
+            // and enemy A2A seekers/fighters never skip the NEXT due to minAltitude cutoff.
+            radarAlt = Mathf.Max(altAboveGround + 7.5f, 18f);
+        }
+
+        public void TriggerPlayerFlares(float duration = 2.8f)
+        {
+            _flareIrTimer = Mathf.Max(_flareIrTimer, duration);
+            if (_flareTransform == null)
+            {
+                var go = new GameObject("AC4_PlayerFlareDecoy");
+                _flareTransform = go.transform;
+            }
+            // Place decoy IR source detached in world space beside/behind the NEXT so IR missiles steer away
+            Vector3 side = (UnityEngine.Random.value > 0.5f ? transform.right : -transform.right) * UnityEngine.Random.Range(24f, 42f);
+            _flareTransform.position = transform.position + Vector3.up * 8f - transform.forward * 14f + side;
+            try
+            {
+                if (_flareIrSource != null) RemoveIRSource(_flareIrSource);
+                _flareIrSource = new IRSource(_flareTransform, 9.5f, flare: true);
+                AddIRSource(_flareIrSource);
+            }
+            catch { }
+            TriggerECM(2.4f);
+        }
+
+        public void TriggerECM(float duration = 5.0f)
+        {
+            _ecmActiveTimer = Mathf.Max(_ecmActiveTimer, duration);
+        }
+
+        public float GetECMIntensity()
+        {
+            return _ecmActiveTimer > 0f ? 2.5f : 0f;
+        }
+
+        public float GetRadarReturn(Vector3 source, Radar radar, Unit emitter, float dist, float clutter, RadarParams radarParams, bool triggerWarning)
+        {
+            Vector3 direction = dist > 0.01f ? (transform.position - source) / dist : transform.forward;
+            float baseSignal = Mathf.Min(radarParams.maxRange / Mathf.Max(dist, 1f) * Mathf.Pow(Mathf.Max(RCS, 12f), 0.25f), radarParams.maxSignal);
+            float safeClutter = Mathf.Min(clutter, 8f);
+            float net = baseSignal - safeClutter * radarParams.clutterFactor;
+            if (net > radarParams.minSignal)
+            {
+                float s = Mathf.Lerp(net, radarParams.maxSignal, 0.5f);
+                float doppler = Mathf.Min(Mathf.Abs(Vector3.Dot(direction, CurrentVelocity)), 250f) * radarParams.dopplerFactor;
+                s *= (1f + doppler);
+                if (triggerWarning && IsLocalPlayerOwned && Time.unscaledTime > _rwrToastCooldown)
+                {
+                    _rwrToastCooldown = Time.unscaledTime + 6f;
+                }
+                return Mathf.Max(0f, s - GetECMIntensity());
+            }
+            return Mathf.Max(0f, net);
+        }
 
         public override void Awake()
         {
@@ -464,15 +673,16 @@ namespace ArmoredCore4NO
                 _cachedNextDef.width = 7f;
                 _cachedNextDef.length = 6f;
                 _cachedNextDef.height = 11f;
-                _cachedNextDef.radarSize = 14f;
-                _cachedNextDef.visibleRange = 24000f;
-                _cachedNextDef.iconRange = 24000f;
+                _cachedNextDef.radarSize = 24f;
+                _cachedNextDef.visibleRange = 32000f;
+                _cachedNextDef.iconRange = 32000f;
                 _cachedNextDef.mapIconSize = 1.25f;
                 _cachedNextDef.captureStrength = 4.5f;
                 _cachedNextDef.captureDefense = 2.5f;
-                _cachedNextDef.value = 90f;
-                _cachedNextDef.armorTier = 3f;
-                _cachedNextDef.damageTolerance = 100f;
+                _cachedNextDef.value = 220f;
+                // Must be <= 1f so fighter cannons, A2A missiles, SPAAG, CIWS & SAMs all pass CombatAI armor checks!
+                _cachedNextDef.armorTier = 1f;
+                _cachedNextDef.damageTolerance = 6f;
             }
 
             _cachedNextDef.unitName = displayName;
@@ -484,10 +694,16 @@ namespace ArmoredCore4NO
                 _cachedNextDef.mapIcon = donor.mapIcon;
                 _cachedNextDef.friendlyIcon = donor.friendlyIcon;
                 _cachedNextDef.hostileIcon = donor.hostileIcon;
-                _cachedNextDef.roleIdentity = donor.roleIdentity;
             }
-            // High surface + air TypeIdentity ensures both anti-surface & anti-air AI target the AC!
-            _cachedNextDef.typeIdentity = new TypeIdentity(1f, 0.85f, 0f, 0.35f, 0.35f);
+            // High air + surface identity + lethal antiAir/antiSurface threat ensures fighters, SAMs, ground & naval units target us!
+            _cachedNextDef.typeIdentity = new TypeIdentity(1f, 1f, 0f, 0.35f, 0.3f);
+            _cachedNextDef.roleIdentity = new RoleIdentity
+            {
+                antiSurface = 0.95f,
+                antiAir = 0.90f,
+                antiMissile = 0.25f,
+                antiRadar = 0.50f
+            };
 
             if (Encyclopedia.i != null)
             {
@@ -563,9 +779,21 @@ namespace ArmoredCore4NO
             visibility = def.visibleRange;
             maxRadius = 6.0f;
             obstacleTop = 11f;
+            radarAlt = 22f;
             networked = false;
 
-            try { AddIRSource(new IRSource(transform, 3.5f, false)); } catch { }
+            if (partLookup == null) partLookup = new List<UnitPart>(2);
+            partLookup.Clear();
+            var torsoProxyGo = new GameObject("AC4_TorsoPart");
+            torsoProxyGo.transform.SetParent(transform, false);
+            torsoProxyGo.transform.localPosition = new Vector3(0f, 5.2f, 0f);
+            var up = torsoProxyGo.AddComponent<UnitPart>();
+            up.parentUnit = this;
+            up.rb = rbComp;
+            up.hitPoints = 100f;
+            partLookup.Add(up);
+
+            try { AddIRSource(new IRSource(torsoProxyGo.transform, 4.2f, false)); } catch { }
 
             if (UnitRegistry.allUnits != null && persistentID.IsValid)
             {
@@ -618,13 +846,58 @@ namespace ArmoredCore4NO
 
         private void Update()
         {
-            if (_cleanedUp || disabled) return;
-            _gridTimer -= Time.deltaTime;
+            if (_cleanedUp || disabled || Time.timeScale <= 0.001f) return;
+            float dt = Time.deltaTime;
+            if (_ecmActiveTimer > 0f) _ecmActiveTimer = Mathf.Max(0f, _ecmActiveTimer - dt);
+            if (_flareIrTimer > 0f)
+            {
+                _flareIrTimer -= dt;
+                if (_flareTransform != null)
+                    _flareTransform.position += Vector3.down * (9f * dt);
+                if (_flareIrTimer <= 0f)
+                {
+                    if (_flareIrSource != null)
+                    {
+                        try { RemoveIRSource(_flareIrSource); } catch { }
+                        _flareIrSource = null;
+                    }
+                    if (_flareTransform != null)
+                    {
+                        UnityEngine.Object.Destroy(_flareTransform.gameObject);
+                        _flareTransform = null;
+                    }
+                }
+            }
+
+            _gridTimer -= dt;
             if (_gridTimer <= 0f)
             {
                 _gridTimer = 0.25f;
                 UpdateGridPresence();
             }
+
+            // Broadcast tracking data to opposing HQs so ground/naval units, fighters, and Aces High spot us reliably
+            _hqSpotTimer -= dt;
+            if (_hqSpotTimer <= 0f)
+            {
+                _hqSpotTimer = 0.45f;
+                PushTrackingToOpposingHQs();
+            }
+        }
+
+        private void PushTrackingToOpposingHQs()
+        {
+            try
+            {
+                var allHqs = FactionRegistry.GetAllHQs();
+                if (allHqs == null || RecordedHQ == null) return;
+                foreach (var hq in allHqs)
+                {
+                    if (hq == null || hq == RecordedHQ) continue;
+                    hq.RpcUpdateTrackingInfo(persistentID);
+                }
+            }
+            catch { }
         }
 
         public void MarkKilledOrRemoved()
@@ -635,12 +908,19 @@ namespace ArmoredCore4NO
             {
                 _nextGridSquare?.units.Remove(this);
                 _nextGridSquare = null;
+                if (_flareTransform != null)
+                {
+                    UnityEngine.Object.Destroy(_flareTransform.gameObject);
+                    _flareTransform = null;
+                }
                 if (NetworkManagerNuclearOption.i != null && NetworkManagerNuclearOption.i.Server.Active && NetworkHQ != null)
                 {
                     NetworkHQ.RemoveFactionUnit(this);
                 }
                 disabled = true;
                 unitState = UnitState.Destroyed;
+                if (DynamicMap.TryGetMapIcon(this, out var mapIcon) && mapIcon != null && DynamicMap.i != null)
+                    DynamicMap.i.RemoveIcon(mapIcon);
             }
             catch { }
         }

@@ -131,6 +131,46 @@ namespace ArmoredCore4NO
             return lo;
         }
 
+        private static readonly Dictionary<string, (string cat, float ax, float az)> _stabMeta
+            = new Dictionary<string, (string, float, float)>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "headTop",     ("sub_head_top",    0.0f,  +2.4f) },
+            { "headSideR",   ("sub_head_side",  +2.2f,  +1.5f) },
+            { "headSideL",   ("sub_head_side",  -2.2f,  +1.5f) },
+            { "coreUpperR",  ("sub_core_upper", +2.8f,  -2.2f) },
+            { "coreUpperL",  ("sub_core_upper", -2.8f,  -2.2f) },
+            { "coreLowerR",  ("sub_core_lower", +2.4f,  -1.6f) },
+            { "coreLowerL",  ("sub_core_lower", -2.4f,  -1.6f) },
+            { "armsR",       ("sub_arms",       +3.6f,  +1.2f) },
+            { "armsL",       ("sub_arms",       -3.6f,  +1.2f) },
+            { "legsBack",    ("sub_legs_back",   0.0f,  -4.0f) },
+            { "legsUpperR",  ("sub_legs_upper", +2.6f,  +0.6f) },
+            { "legsUpperL",  ("sub_legs_upper", -2.6f,  +0.6f) },
+            { "legsUpperRB", ("sub_legs_upper", +2.6f,  -1.8f) },
+            { "legsUpperLB", ("sub_legs_upper", -2.6f,  -1.8f) },
+            { "legsMidR",    ("sub_legs_middle",+2.4f,  +0.4f) },
+            { "legsMidL",    ("sub_legs_middle",-2.4f,  +0.4f) },
+            { "legsMidRB",   ("sub_legs_middle",+2.4f,  -1.6f) },
+            { "legsMidLB",   ("sub_legs_middle",-2.4f,  -1.6f) },
+            { "legsLowR",    ("sub_legs_lower", +2.0f,  +0.5f) },
+            { "legsLowL",    ("sub_legs_lower", -2.0f,  +0.5f) },
+            { "legsLowRB",   ("sub_legs_lower", +2.0f,  -1.5f) },
+            { "legsLowLB",   ("sub_legs_lower", -2.0f,  -1.5f) },
+        };
+
+        public static bool GetStabilizerContribution(string slotKey, AC4PartDef p, out float dX, out float dZ)
+        {
+            dX = 0f;
+            dZ = 0f;
+            if (string.IsNullOrEmpty(slotKey) || p == null || !_stabMeta.TryGetValue(slotKey, out var meta))
+                return false;
+            float w = Mathf.Max(8f, p.weight);
+            // Aerodynamic / counterbalance moment per stabilizer fin
+            dX = w * meta.ax * 13.5f;
+            dZ = w * meta.az * 13.5f;
+            return true;
+        }
+
         public static AC4Specs ComputeSpecs(AC4Loadout lo)
         {
             var s = new AC4Specs();
@@ -165,23 +205,87 @@ namespace ArmoredCore4NO
                 if (p != lg) bodyWeight += p.weight;
             }
 
+            int stabWeight = 0;
+            float stabTorX = 0f;
+            float stabTorZ = 0f;
+            if (lo.stabilizers != null)
+            {
+                foreach (var kv in lo.stabilizers)
+                {
+                    if (kv.Value <= 0 || !_stabMeta.TryGetValue(kv.Key, out var meta)) continue;
+                    var sp = GetPart(meta.cat, kv.Value);
+                    if (sp == null) continue;
+                    stabWeight += sp.weight;
+                    s.totalWeight += sp.weight;
+                    s.totalEnDrain += sp.enDrain;
+                    bodyWeight += sp.weight;
+                    GetStabilizerContribution(kv.Key, sp, out float dx, out float dz);
+                    stabTorX += dx;
+                    stabTorZ += dz;
+                }
+            }
+            s.bodyWeight = bodyWeight;
+            s.stabilizerWeight = stabWeight;
+
             // Tune helpers (0..50 points -> +0%..+12% scaled)
             float T(int idx) => lo.frsTuning != null && idx < lo.frsTuning.Length ? lo.frsTuning[idx] / 50f : 0f;
+
+            // 2D Center of Gravity (cgX: -Left/+Right, cgZ: -Back/+Front)
+            float rawTorX = 0f;
+            float rawTorZ = 0f;
+            if (hd != null) rawTorZ += hd.weight * 0.28f;
+            if (am != null) rawTorZ += am.weight * 0.16f;
+            if (bs != null) rawTorZ -= bs.weight * 0.55f;
+            if (ob != null) rawTorZ -= ob.weight * 0.85f;
+            if (bb != null) rawTorZ += bb.weight * 0.45f;
+            if (rArm != null) { rawTorX += rArm.weight * 1.18f; rawTorZ += rArm.weight * 1.05f; }
+            if (lArm != null) { rawTorX -= lArm.weight * 1.18f; rawTorZ += lArm.weight * 1.05f; }
+            if (rBack != null) { rawTorX += rBack.weight * 0.85f; rawTorZ -= rBack.weight * 1.25f; }
+            if (lBack != null) { rawTorX -= lBack.weight * 0.85f; rawTorZ -= lBack.weight * 1.25f; }
+            if (sh != null) { rawTorZ += sh.weight * 0.25f; }
+
+            float massNorm = Mathf.Max(8500f, s.totalWeight);
+            s.cogRawX = Mathf.Clamp((rawTorX / massNorm) * 185f, -100f, 100f);
+            s.cogRawZ = Mathf.Clamp((rawTorZ / massNorm) * 185f, -100f, 100f);
+            s.cogX = Mathf.Clamp(((rawTorX + stabTorX) / massNorm) * 185f, -100f, 100f);
+            s.cogZ = Mathf.Clamp(((rawTorZ + stabTorZ) / massNorm) * 185f, -100f, 100f);
+            s.cogOffset = Mathf.Sqrt(s.cogX * s.cogX + s.cogZ * s.cogZ);
+
+            // Stability factor (0.50..1.05): unstabilized CoG noticeably degrades turn/aim/boost control
+            float stabBase = 1.04f - Mathf.Clamp01(s.cogOffset / 65f) * 0.46f;
+            s.stabilityFactor = Mathf.Clamp(stabBase + 0.06f * T(24), 0.50f, 1.08f);
+            float armAimNorm = am != null ? Mathf.Clamp(am.aiming / 65f, 0.75f, 1.22f) : 1.0f;
+            s.weaponStability = Mathf.Clamp(armAimNorm * (0.78f + 0.24f * s.stabilityFactor), 0.62f, 1.24f);
 
             s.maxPayload = (int)((lg?.maxPayload ?? 16000) * (1f + 0.12f * T(3)));
             s.overweight = bodyWeight > s.maxPayload;
 
+            // EN Output, EN Load ratio, and real recovery impact
             s.enOutput = (int)((gn?.enOutput ?? 30000) * (1f + 0.12f * T(0)));
             s.enCapacity = (int)((gn?.enCapacity ?? 85000) * (1f + 0.12f * T(1)));
-            s.enRecovery = Mathf.Max(3500, s.enOutput - s.totalEnDrain);
             s.enDeficit = s.enOutput <= s.totalEnDrain;
+            s.enLoadRatio = s.totalEnDrain / Mathf.Max(1f, s.enOutput);
+            int netEn = s.enOutput - s.totalEnDrain;
+            s.enRecovery = s.enDeficit
+                ? Mathf.Max(600, 1400 + netEn / 4)
+                : Mathf.Max(1600, netEn);
+            s.enEfficiency = s.enDeficit
+                ? Mathf.Clamp(0.72f - (s.enLoadRatio - 1f) * 1.15f, 0.42f, 0.72f)
+                : Mathf.Clamp(1.16f - s.enLoadRatio * 0.44f, 0.72f, 1.14f);
 
-            // AC4 thruster/Primal Armor/mobility scaling into playable Nuclear Option meters/sec
-            float wtRatio = Mathf.Clamp(19000f / Mathf.Max(10000f, s.totalWeight), 0.72f, 1.45f);
+            // Weight & Overweight mobility scaling
+            float wtRatio = Mathf.Clamp(18500f / Mathf.Max(8500f, s.totalWeight), 0.56f, 1.48f);
+            if (s.overweight)
+            {
+                float overFrac = Mathf.Clamp01((bodyWeight - s.maxPayload) / (float)Mathf.Max(1, s.maxPayload));
+                wtRatio *= (0.68f - 0.28f * overFrac);
+            }
+            s.weightRatio = wtRatio;
+
             float obStab = 1f + 0.15f * T(2);
-            s.paRectification = s.paRectification * obStab;
+            s.paRectification = s.paRectification * obStab * Mathf.Clamp(s.enEfficiency, 0.75f, 1.08f);
             s.paMax = Mathf.Max(1800f, s.paRectification * 0.42f + 1200f);
-            s.paRegenPerSec = (gn?.paRecover ?? 500) * 0.65f * (1f + 0.15f * T(2));
+            s.paRegenPerSec = (gn?.paRecover ?? 500) * 0.65f * (1f + 0.15f * T(2)) * Mathf.Clamp(s.enEfficiency, 0.65f, 1.10f);
 
             // Boosters (supports Tank built-in booster values if Booster == null)
             float mH = bs?.horizPower ?? (lg?.horizPower ?? 9000);
@@ -192,26 +296,41 @@ namespace ArmoredCore4NO
             float bH = bb?.horizPower ?? 4500;
             float bQ = bb?.qbPower ?? 25000;
 
-            s.mainHorizThrust = mH * (1f + 0.12f * T(16));
-            s.mainVertThrust = mV * (1f + 0.12f * T(17));
-            s.sideThrust = sH * (1f + 0.12f * T(18));
-            s.backThrust = bH * (1f + 0.12f * T(19));
+            float mobScale = Mathf.Clamp(wtRatio * (0.80f + 0.22f * s.enEfficiency) * (0.82f + 0.20f * s.stabilityFactor), 0.45f, 1.55f);
+            s.mainHorizThrust = mH * (1f + 0.12f * T(16)) * mobScale;
+            s.mainVertThrust = mV * (1f + 0.12f * T(17)) * mobScale;
+            s.sideThrust = sH * (1f + 0.12f * T(18)) * mobScale;
+            s.backThrust = bH * (1f + 0.12f * T(19)) * mobScale;
 
-            s.mainQbThrust = mQ * (1f + 0.12f * T(20));
-            s.sideQbThrust = sQ * (1f + 0.12f * T(21));
-            s.backQbThrust = bQ * (1f + 0.12f * T(22));
+            s.mainQbThrust = mQ * (1f + 0.12f * T(20)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f);
+            s.sideQbThrust = sQ * (1f + 0.12f * T(21)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f);
+            s.backQbThrust = bQ * (1f + 0.12f * T(22)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f);
 
             s.obCruiseThrust = (ob?.flyPower ?? 25000) * (1f + 0.15f * T(23));
-            s.obBurstThrust = ob?.firstPower ?? 45000;
+            s.obBurstThrust = (ob?.firstPower ?? 45000) * (1f + 0.12f * T(23));
 
             float legSpd = lg?.movePerf ?? 2500;
-            s.maxMoveSpeed = Mathf.Clamp((legSpd * 0.011f + s.mainHorizThrust * 0.0042f) * wtRatio, 38f, 145f);
-            s.turnSpeedDeg = Mathf.Clamp((lg?.turnPerf ?? 1600) * 0.085f * wtRatio * (1f + 0.15f * T(26)), 75f, 290f);
-            s.jumpSpeed = Mathf.Clamp((lg?.jumpPerf ?? 900) * 0.048f * wtRatio, 20f, 65f);
+            s.maxMoveSpeed = Mathf.Clamp(
+                (legSpd * 0.011f + s.mainHorizThrust * 0.0044f) * (0.82f + 0.20f * T(24)),
+                34f, 195f);
+            s.turnSpeedDeg = Mathf.Clamp(
+                (lg?.turnPerf ?? 1600) * 0.088f * wtRatio * s.stabilityFactor * (0.80f + 0.22f * s.enEfficiency) * (1f + 0.15f * T(26)),
+                62f, 320f);
+            s.jumpSpeed = Mathf.Clamp((lg?.jumpPerf ?? 900) * 0.048f * wtRatio * Mathf.Clamp(s.enEfficiency, 0.72f, 1.12f), 16f, 72f);
+
+            // Mach 1..2 Overed Boost curve: best ultra-lightweight/balanced/high-OB builds cap cleanly at Mach 2 (680.6 m/s)
+            float obPowerNorm = Mathf.Clamp(s.obCruiseThrust / 94645f, 0.24f, 1.05f);
+            float wtNorm = Mathf.Clamp01((wtRatio - 0.56f) / (1.42f - 0.56f));
+            float rawObSpeed = Mathf.Lerp(345f, 705f, Mathf.Pow(obPowerNorm, 0.72f) * Mathf.Lerp(0.46f, 1.04f, wtNorm));
+            rawObSpeed *= (0.76f + 0.26f * Mathf.Clamp(s.stabilityFactor, 0.5f, 1.08f));
+            rawObSpeed *= (0.72f + 0.28f * Mathf.Clamp(s.enEfficiency, 0.5f, 1.12f));
+            if (s.overweight) rawObSpeed *= 0.72f;
+            s.obMaxSpeed = Mathf.Clamp(rawObSpeed, 340f, 680.6f);
+            s.obBurstSpeed = Mathf.Clamp(Mathf.Max(s.obMaxSpeed * 1.08f, 390f), 380f, 680.6f);
 
             s.lockMax = Mathf.Clamp(fc?.lockMax ?? 8, 2, 16);
             s.lockRange = Mathf.Clamp(fc?.lockDist ?? 1000, 500f, 2200f);
-            s.lockTime = Mathf.Clamp((fc?.secondLockTime ?? 40) / 60f, 0.18f, 1.5f);
+            s.lockTime = Mathf.Clamp(((fc?.secondLockTime ?? 40) / 60f) / Mathf.Clamp(s.weaponStability * (0.85f + 0.18f * s.enEfficiency), 0.65f, 1.25f), 0.14f, 1.6f);
             return s;
         }
     }

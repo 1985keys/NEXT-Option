@@ -263,7 +263,18 @@ namespace ArmoredCore4NO
                 var mf = smGo.AddComponent<MeshFilter>();
                 mf.sharedMesh = sm.mesh;
                 var mr = smGo.AddComponent<MeshRenderer>();
-                string tex = string.IsNullOrEmpty(texOverride) ? sm.texPrefix : texOverride;
+                string tex = !string.IsNullOrEmpty(texOverride) ? texOverride : sm.texPrefix;
+                if (string.IsNullOrEmpty(tex)
+                    || string.Equals(tex, "g_diffuse", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(tex, "flver", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(tex, "lver", StringComparison.OrdinalIgnoreCase))
+                {
+                    tex = meshId.StartsWith("sfx_", StringComparison.OrdinalIgnoreCase) && meshId.Length > 4
+                        ? meshId.Substring(4)
+                        : "s1038";
+                }
+                if (AC4Colorizer.LoadAdditiveVfxTexture(tex) == null)
+                    tex = "s1038";
                 Material mat = sharedMat
                     ? AC4Colorizer.GetCachedAdditiveVfxMaterial(tex, hdrTint, renderQueue)
                     : AC4Colorizer.CreateAdditiveVfxMaterial(tex, hdrTint, renderQueue, clampWrap);
@@ -289,7 +300,8 @@ namespace ArmoredCore4NO
             float shapeRadius,
             float coneAngle = 0f,
             float gravity = 0f,
-            bool worldSpace = true)
+            bool worldSpace = true,
+            bool stretch = false)
         {
             var pGo = new GameObject($"PS_{texPrefix}");
             pGo.transform.SetParent(parent, false);
@@ -302,7 +314,16 @@ namespace ArmoredCore4NO
                 ? AC4Colorizer.GetCachedAdditiveVfxMaterial(texPrefix, tint, 3170)
                 : AC4Colorizer.GetCachedAlphaParticleMaterial(texPrefix, tint, 3110);
             pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            pr.renderMode = ParticleSystemRenderMode.Billboard;
+            if (stretch)
+            {
+                pr.renderMode = ParticleSystemRenderMode.Stretch;
+                pr.velocityScale = 0.075f;
+                pr.lengthScale = 2.4f;
+            }
+            else
+            {
+                pr.renderMode = ParticleSystemRenderMode.Billboard;
+            }
 
             var main = ps.main;
             main.playOnAwake = false;
@@ -349,67 +370,84 @@ namespace ArmoredCore4NO
             root.transform.localPosition = localPos;
             root.transform.localRotation = SafeLookRotation(localDir);
 
-            Color hdrOuter = flameColor * 3.1f;
-            Color hdrInner = Color.Lerp(flameColor, Color.white, 0.80f) * 3.6f;
+            Color hdrOuter = flameColor * 3.2f;
+            Color hdrInner = Color.Lerp(flameColor, Color.white, 0.82f) * 3.8f;
+            bool isOb = scale >= 1.25f;
 
             // AC4 thruster cones extend along -Z, so rotate 180Y to exhaust along +Z (localDir)
-            if (scale >= 1.25f)
+            if (isOb)
             {
-                var outer = SpawnSfxMesh("sfx_s1011", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                    new Vector3(0.62f * scale, 0.62f * scale, 0.90f * scale), hdrOuter, 3150, sharedMat: true)
-                    ?? SpawnSfxMesh("sfx_s0075", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                    new Vector3(0.70f * scale, 0.70f * scale, 0.95f * scale), hdrOuter, 3150, sharedMat: true);
-                if (outer != null)
-                {
-                    SpawnSfxMesh("sfx_s0075", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                        new Vector3(0.42f * scale, 0.42f * scale, 0.68f * scale), hdrInner, 3155, sharedMat: true);
-                }
+                SpawnSfxMesh("sfx_s0075", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
+                    new Vector3(0.82f * scale, 0.82f * scale, 1.38f * scale), hdrOuter, 3150, texOverride: "s1020", sharedMat: true);
+                SpawnSfxMesh("sfx_s0075", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
+                    new Vector3(0.56f * scale, 0.56f * scale, 1.05f * scale), hdrInner, 3155, texOverride: "s0075", sharedMat: true);
+                SpawnSfxMesh("sfx_s0076", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
+                    new Vector3(0.58f * scale, 0.58f * scale, 0.92f * scale), hdrInner, 3158, texOverride: "s0080", sharedMat: true);
+                SpawnSfxMesh("sfx_s0023", root.transform, new Vector3(0f, 0f, 0.45f * scale), Quaternion.Euler(0f, 180f, 0f),
+                    new Vector3(0.85f * scale, 0.85f * scale, 1.15f * scale), hdrOuter * 0.9f, 3152, texOverride: "s0023", sharedMat: true);
             }
             else if (scale < 0.72f)
             {
+                SpawnSfxMesh("sfx_s0075", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
+                    new Vector3(0.75f * scale, 0.75f * scale, 1.15f * scale), hdrOuter, 3150, texOverride: "s0075", sharedMat: true);
                 SpawnSfxMesh("sfx_s0076", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                    new Vector3(0.95f * scale, 0.95f * scale, 1.35f * scale), hdrOuter, 3150, texOverride: "s0080", sharedMat: true);
-                SpawnSfxMesh("sfx_s0076", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                    new Vector3(0.50f * scale, 0.50f * scale, 0.78f * scale), hdrInner, 3155, texOverride: "s0080", sharedMat: true);
+                    new Vector3(0.68f * scale, 0.68f * scale, 0.98f * scale), hdrInner, 3155, texOverride: "s0080", sharedMat: true);
             }
             else
             {
                 SpawnSfxMesh("sfx_s0075", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                    new Vector3(0.55f * scale, 0.55f * scale, 0.74f * scale), hdrOuter, 3150, sharedMat: true);
+                    new Vector3(0.66f * scale, 0.66f * scale, 1.02f * scale), hdrOuter, 3150, texOverride: "s0075", sharedMat: true);
                 SpawnSfxMesh("sfx_s0076", root.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                    new Vector3(0.75f * scale, 0.75f * scale, 1.15f * scale), hdrInner, 3155, texOverride: "s0080", sharedMat: true);
+                    new Vector3(0.84f * scale, 0.84f * scale, 1.32f * scale), hdrInner, 3155, texOverride: "s0080", sharedMat: true);
             }
 
-            // Exhaust glow sparks using AC4 s1038 sprite texture
+            // Nozzle mouth corona glow (s0340) + subtle turbine flame flicker
+            SpawnSfxMesh("sfx_s0350", root.transform, new Vector3(0f, 0f, 0.08f * scale), Quaternion.identity,
+                Vector3.one * (2.6f * scale), hdrInner * 0.85f, 3156, texOverride: "s0340", sharedMat: true);
+            var flicker = root.AddComponent<AC4PlumeFlicker>();
+            flicker.Setup(scale, isOb);
+
+            // High-speed stretched exhaust streaks using AC4 s1004 streak texture
             var pGo = new GameObject("AC4_NozzleSparks");
             pGo.transform.SetParent(root.transform, false);
             var ps = pGo.AddComponent<ParticleSystem>();
             var pr = pGo.GetComponent<ParticleSystemRenderer>();
-            pr.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial("s1038", hdrOuter, 3160);
+            pr.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial("s1004", hdrInner, 3160);
             pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            pr.renderMode = ParticleSystemRenderMode.Stretch;
+            pr.velocityScale = isOb ? 0.085f : 0.055f;
+            pr.lengthScale = isOb ? 2.8f : 1.9f;
 
             var main = ps.main;
             main.loop = true;
-            main.startLifetime = 0.22f;
-            main.startSpeed = 18f * scale;
-            main.startSize = 0.52f * scale;
+            main.startLifetime = isOb ? 0.28f : 0.20f;
+            main.startSpeed = (isOb ? 28f : 21f) * scale;
+            main.startSize = (isOb ? 0.48f : 0.34f) * scale;
             main.startColor = Color.Lerp(flameColor, Color.white, 0.45f);
-            main.maxParticles = 28;
+            main.maxParticles = isOb ? 56 : 36;
             main.simulationSpace = ParticleSystemSimulationSpace.World;
 
             var em = ps.emission;
             em.enabled = true;
-            em.rateOverTime = 34f;
+            em.rateOverTime = isOb ? 72f : 44f;
 
             var shape = ps.shape;
             shape.enabled = true;
             shape.shapeType = ParticleSystemShapeType.Cone;
-            shape.angle = 9f;
-            shape.radius = 0.14f * scale;
+            shape.angle = isOb ? 12f : 8f;
+            shape.radius = 0.16f * scale;
+
+            var colLife = ps.colorOverLifetime;
+            colLife.enabled = true;
+            var grad = new Gradient();
+            grad.SetKeys(
+                new[] { new GradientColorKey(Color.white, 0f), new GradientColorKey(flameColor, 1f) },
+                new[] { new GradientAlphaKey(0.95f, 0f), new GradientAlphaKey(0.55f, 0.45f), new GradientAlphaKey(0f, 1f) });
+            colLife.color = new ParticleSystem.MinMaxGradient(grad);
 
             var sizeLife = ps.sizeOverLifetime;
             sizeLife.enabled = true;
-            sizeLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0f));
+            sizeLife.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 1f, 1f, 0.05f));
 
             root.SetActive(false);
             return root;
@@ -422,22 +460,26 @@ namespace ArmoredCore4NO
             go.transform.position = pos;
             go.transform.rotation = SafeLookRotation(exhaustDir);
 
-            var rends = new List<Renderer>(4);
-            Color hdr = tint * 3.1f;
-            Color hdrCore = Color.Lerp(tint, Color.white, 0.62f) * 3.4f;
+            var rends = new List<Renderer>(6);
+            Color hdr = tint * 3.2f;
+            Color hdrCore = Color.Lerp(tint, Color.white, 0.68f) * 3.7f;
 
-            // AC4 QuickBoost bell & dual XZ shock ring
+            // Layered AC4 QuickBoost exhaust bell, hot core lance & dual perpendicular shockwave rings
             SpawnSfxMesh("sfx_s1020", go.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
-                Vector3.one * 1.12f, hdr, 3154, rends);
-            SpawnSfxMesh("sfx_s1069", go.transform, Vector3.zero, Quaternion.Euler(90f, 0f, 0f),
-                Vector3.one * 0.58f, hdrCore, 3150, rends);
+                new Vector3(1.18f, 1.18f, 1.95f), hdr, 3154, rends, texOverride: "s1020");
+            SpawnSfxMesh("sfx_s0075", go.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
+                new Vector3(0.68f, 0.68f, 0.92f), hdrCore, 3156, rends, texOverride: "s0080");
+            SpawnSfxMesh("sfx_s0023", go.transform, new Vector3(0f, 0f, 0.25f), Quaternion.Euler(0f, 180f, 0f),
+                Vector3.one * 0.95f, hdr, 3152, rends, texOverride: "s0023");
+            SpawnSfxMesh("sfx_s0600", go.transform, Vector3.zero, Quaternion.identity,
+                Vector3.one * 0.28f, hdrCore, 3158, rends, texOverride: "s1069");
 
-            var ps = AddAc4ParticleBurst(go.transform, "s1038", true, hdrCore, 18, 0.32f, 12f * scale, 32f * scale,
-                0.95f * scale, 0.08f, 0.35f * scale, coneAngle: 26f);
+            var ps = AddAc4ParticleBurst(go.transform, "s1004", true, hdrCore, 26, 0.34f, 18f * scale, 48f * scale,
+                0.78f * scale, 0.06f, 0.42f * scale, coneAngle: 22f, stretch: true);
 
-            var lgt = TryAttachTransientLight(go, tint, 12f * scale, 46f * scale, highPriority: true);
+            var lgt = TryAttachTransientLight(go, tint, 15f * scale, 52f * scale, highPriority: true);
             var anim = go.AddComponent<AC4TempExpandFade>();
-            anim.SetupRenderers(rends, lgt, Vector3.one * (0.95f * scale), Vector3.one * (3.45f * scale), 0.30f, ps);
+            anim.SetupRenderers(rends, lgt, Vector3.one * (0.85f * scale), Vector3.one * (4.10f * scale), 0.34f, ps);
         }
 
         public static void SpawnAssaultArmorBlast(Vector3 center, Color kojimaColor, float radius = 115f)
@@ -474,62 +516,311 @@ namespace ArmoredCore4NO
             anim.SetupRenderers(rends, lgt, Vector3.one * 4f, Vector3.one * (radius * 0.96f), 0.72f, ps1, ps2);
         }
 
-        public static void SpawnPaHitSpark(Vector3 pos, Color kojimaColor)
+        public static void SpawnPaHitSpark(Vector3 pos, Color kojimaColor, Vector3 hitNormal = default, bool isPaBreak = false)
         {
             EnsureProbed();
-            var go = new GameObject("AC4_PAHitRipple");
+            var go = new GameObject(isPaBreak ? "AC4_PABreakWave" : "AC4_PAHitRipple");
             go.transform.position = pos;
 
-            var rends = new List<Renderer>(2);
-            Color hdr = kojimaColor * 2.4f;
-            var ripple = SpawnSfxMesh("sfx_s0600", go.transform, Vector3.zero, Quaternion.identity,
-                Vector3.one, hdr, 3165, rends)
-                ?? SpawnSfxMesh("sfx_s1220", go.transform, Vector3.zero, Quaternion.identity,
-                Vector3.one, hdr, 3165, rends);
+            Vector3 faceDir = hitNormal.sqrMagnitude > 0.01f
+                ? hitNormal.normalized
+                : (AC4Camera.MainCam != null ? (AC4Camera.MainCam.transform.position - pos).normalized : Vector3.up);
+            Quaternion faceRot = SafeLookRotation(faceDir);
 
-            var ps = AddAc4ParticleBurst(go.transform, "s1038", true, hdr, 8, 0.24f, 6f, 18f, 0.8f, 0.05f, 0.4f);
-            var lgt = TryAttachTransientLight(go, kojimaColor, 6.5f, 18f, highPriority: false);
+            var rends = new List<Renderer>(4);
+            Color hdr = kojimaColor * (isPaBreak ? 3.2f : 2.7f);
+            Color hdrCore = Color.Lerp(kojimaColor, Color.white, 0.58f) * (isPaBreak ? 3.8f : 3.2f);
+
+            // 1. 3D Kojima Barrier Dome / Shell Ripple (s1220 smooth dome + s1224 faceted PA hex shell)
+            SpawnSfxMesh("sfx_s1220", go.transform, Vector3.zero, Quaternion.identity,
+                Vector3.one * (isPaBreak ? 1.8f : 1.05f), hdr * 0.85f, 3162, rends, texOverride: "s0600");
+            SpawnSfxMesh("sfx_s1224", go.transform, Vector3.zero, faceRot,
+                Vector3.one * (isPaBreak ? 0.24f : 0.14f), hdrCore * 0.85f, 3164, rends, texOverride: "s1224");
+
+            // 2. Facing Shield Impact Ripple & Shock Ring
+            SpawnSfxMesh("sfx_s0600", go.transform, Vector3.zero, faceRot,
+                Vector3.one * (isPaBreak ? 0.55f : 0.28f), hdrCore, 3166, rends, texOverride: "s0600");
+            SpawnSfxMesh("sfx_s0600", go.transform, Vector3.zero, faceRot * Quaternion.Euler(0f, 0f, 35f),
+                Vector3.one * (isPaBreak ? 0.48f : 0.24f), hdr, 3168, rends, texOverride: "s1069");
+
+            var psSparks = AddAc4ParticleBurst(go.transform, "s1004", true, hdrCore,
+                isPaBreak ? 34 : 18, isPaBreak ? 0.48f : 0.28f,
+                isPaBreak ? 18f : 9f, isPaBreak ? 52f : 28f,
+                isPaBreak ? 1.15f : 0.72f, 0.06f,
+                isPaBreak ? 2.2f : 0.75f, stretch: true);
+            var psKoji = AddAc4ParticleBurst(go.transform, "s1038", true, hdr,
+                isPaBreak ? 20 : 10, isPaBreak ? 0.55f : 0.30f,
+                3f, isPaBreak ? 18f : 9f,
+                isPaBreak ? 2.6f : 1.4f, 0.15f,
+                isPaBreak ? 2.6f : 0.9f);
+            var lgt = TryAttachTransientLight(go, kojimaColor, isPaBreak ? 22f : 11f, isPaBreak ? 65f : 26f, highPriority: isPaBreak);
 
             var anim = go.AddComponent<AC4TempExpandFade>();
-            anim.SetupRenderers(rends, lgt, Vector3.one * 0.9f, Vector3.one * 4.4f, 0.24f, ps);
+            anim.SetupRenderers(rends, lgt, Vector3.one * (isPaBreak ? 1.4f : 0.85f), Vector3.one * (isPaBreak ? 11.5f : 4.2f), isPaBreak ? 0.48f : 0.28f, psSparks, psKoji);
         }
 
         public static void SpawnLaserBeam(Vector3 start, Vector3 end, Color beamCol, float width, float duration = 0.24f)
         {
-            EnsureProbed();
-            var go = new GameObject("AC4_LaserBeam");
+            SpawnEnergyBeam(start, end, beamCol, width, duration, didHit: false, hitNormal: Vector3.up, hitArmor: false);
+        }
 
-            Color hdrCore = Color.Lerp(beamCol, Color.white, 0.75f) * 2.8f;
-            Color hdrOuter = beamCol * 2.2f;
+        public static void SpawnEnergyBeam(Vector3 start, Vector3 end, Color beamCol, float width, float duration, bool didHit, Vector3 hitNormal, bool hitArmor)
+        {
+            EnsureProbed();
+            Vector3 span = end - start;
+            float len = Mathf.Max(1f, span.magnitude);
+            Vector3 dir = span / len;
+            Quaternion beamRot = SafeLookRotation(dir);
+
+            var go = new GameObject("AC4_EnergyBeam");
+            Color hdrCore = Color.Lerp(beamCol, Color.white, 0.80f) * 3.4f;
+            Color hdrOuter = beamCol * 2.5f;
 
             var lr = go.AddComponent<LineRenderer>();
             lr.positionCount = 2;
             lr.SetPosition(0, start);
             lr.SetPosition(1, end);
             lr.startWidth = width;
-            lr.endWidth = width * 0.72f;
+            lr.endWidth = width * 0.78f;
             lr.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial("s1100", hdrCore, 3205);
             lr.startColor = Color.white;
             lr.endColor = hdrCore;
             lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
-            var outer = new GameObject("AC4_LaserGlow");
+            var outer = new GameObject("AC4_EnergyOuter");
             outer.transform.SetParent(go.transform, false);
             var olr = outer.AddComponent<LineRenderer>();
             olr.positionCount = 2;
             olr.SetPosition(0, start);
             olr.SetPosition(1, end);
-            olr.startWidth = width * 2.6f;
-            olr.endWidth = width * 2.0f;
+            olr.startWidth = width * 3.1f;
+            olr.endWidth = width * 2.3f;
             olr.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial("s1004", hdrOuter, 3200);
-            olr.startColor = new Color(beamCol.r, beamCol.g, beamCol.b, 0.7f);
-            olr.endColor = new Color(beamCol.r, beamCol.g, beamCol.b, 0.15f);
+            olr.startColor = new Color(beamCol.r, beamCol.g, beamCol.b, 0.78f);
+            olr.endColor = new Color(beamCol.r, beamCol.g, beamCol.b, 0.18f);
             olr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
-            SpawnMuzzleFlash(start, SafeLookRotation(end - start), beamCol, Mathf.Clamp(width * 1.4f, 0.75f, 2.2f), isEnergy: true);
+            // Ionized aperture rings along the barrel & early beam + bright diffraction flash
+            var muzGo = new GameObject("AC4_EnergyMuzzle");
+            muzGo.transform.position = start;
+            muzGo.transform.rotation = beamRot;
+            var mRends = new List<Renderer>(4);
+            SpawnSfxMesh("sfx_s1170", muzGo.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
+                Vector3.one * Mathf.Clamp(width * 1.85f, 0.85f, 2.8f), hdrCore, 3172, mRends);
+            SpawnSfxMesh("sfx_s0600", muzGo.transform, Vector3.forward * Mathf.Min(12f, len * 0.15f), Quaternion.identity,
+                Vector3.one * Mathf.Clamp(width * 0.35f, 0.2f, 0.9f), hdrOuter, 3168, mRends, texOverride: "s0600");
+            if (len > 45f)
+            {
+                SpawnSfxMesh("sfx_s0023", muzGo.transform, Vector3.forward * Mathf.Min(42f, len * 0.35f), Quaternion.identity,
+                    Vector3.one * Mathf.Clamp(width * 0.55f, 0.3f, 1.4f), hdrOuter, 3166, mRends, texOverride: "s0023");
+            }
+            var mPs = AddAc4ParticleBurst(muzGo.transform, "s1004", true, hdrCore, 12, 0.24f, 14f, 38f, 0.55f, 0.05f, 0.35f, coneAngle: 18f, stretch: true);
+            var mLgt = TryAttachTransientLight(muzGo, beamCol, 9f, 24f, highPriority: true);
+            muzGo.AddComponent<AC4TempExpandFade>().SetupRenderers(mRends, mLgt, Vector3.one * 0.7f, Vector3.one * 1.9f, duration * 0.85f, mPs);
 
-            var fader = go.AddComponent<AC4BeamFade>();
-            fader.Setup(lr, olr, duration);
+            if (didHit)
+            {
+                var impGo = new GameObject("AC4_EnergyImpact");
+                impGo.transform.position = end;
+                impGo.transform.rotation = SafeLookRotation(hitNormal.sqrMagnitude > 0.01f ? hitNormal : -dir);
+                var iRends = new List<Renderer>(3);
+                SpawnSfxMesh("sfx_s0600", impGo.transform, Vector3.zero, Quaternion.identity, Vector3.one * Mathf.Clamp(width * 0.45f, 0.22f, 1.0f), hdrCore, 3170, iRends, texOverride: "s0600");
+                SpawnSfxMesh("sfx_s1220", impGo.transform, Vector3.zero, Quaternion.identity, Vector3.one * Mathf.Clamp(width * 0.9f, 0.4f, 2.0f), hdrOuter, 3164, iRends);
+                var iPs = AddAc4ParticleBurst(impGo.transform, "s1004", true, hdrCore, hitArmor ? 18 : 12, 0.34f, 8f, 28f, 0.72f, 0.04f, 0.4f, coneAngle: 68f, stretch: true);
+                impGo.AddComponent<AC4TempExpandFade>().SetupRenderers(iRends, null, Vector3.one * 0.65f, Vector3.one * 2.8f, 0.32f, iPs);
+            }
+
+            go.AddComponent<AC4BeamFade>().Setup(lr, olr, duration);
+        }
+
+        public static void SpawnPlasmaBlast(Vector3 start, Vector3 end, Color plasmaCol, bool isHeavyCannon, bool didHit, Vector3 hitNormal, bool hitArmor)
+        {
+            EnsureProbed();
+            Vector3 span = end - start;
+            float len = Mathf.Max(1f, span.magnitude);
+            Vector3 dir = span / len;
+            Quaternion beamRot = SafeLookRotation(dir);
+            float dur = isHeavyCannon ? 0.38f : 0.26f;
+
+            var go = new GameObject("AC4_PlasmaBeam");
+            Color hdrCore = Color.Lerp(plasmaCol, Color.white, 0.76f) * 3.4f;
+            Color hdrOuter = plasmaCol * 2.6f;
+
+            var lr = go.AddComponent<LineRenderer>();
+            lr.positionCount = 2;
+            lr.SetPosition(0, start);
+            lr.SetPosition(1, end);
+            lr.startWidth = isHeavyCannon ? 1.15f : 0.58f;
+            lr.endWidth = isHeavyCannon ? 0.95f : 0.48f;
+            lr.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial("s1100", hdrCore, 3206);
+            lr.startColor = Color.white;
+            lr.endColor = hdrCore;
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            // Turbulent sinuous plasma shroud around core beam
+            var outer = new GameObject("AC4_PlasmaArc");
+            outer.transform.SetParent(go.transform, false);
+            var olr = CreateHelicalBeamRenderer(outer, start, end, 22, isHeavyCannon ? 1.55f : 0.85f, 2.5f, 0f, isHeavyCannon ? 3.2f : 1.8f, hdrOuter, "s1038", 3201);
+
+            var muzGo = new GameObject("AC4_PlasmaMuzzle");
+            muzGo.transform.position = start;
+            muzGo.transform.rotation = beamRot;
+            var mRends = new List<Renderer>(3);
+            SpawnSfxMesh("sfx_s1220", muzGo.transform, Vector3.zero, Quaternion.identity, Vector3.one * (isHeavyCannon ? 1.1f : 0.65f), hdrOuter, 3168, mRends, texOverride: "s0600");
+            SpawnSfxMesh("sfx_s1020", muzGo.transform, Vector3.forward * 1.2f, Quaternion.Euler(0f, 180f, 0f), Vector3.one * (isHeavyCannon ? 1.5f : 0.95f), hdrCore, 3172, mRends, texOverride: "s1020");
+            var mPs = AddAc4ParticleBurst(muzGo.transform, "s1038", true, hdrOuter, isHeavyCannon ? 18 : 10, 0.36f, 6f, 22f, 1.35f, 0.1f, 0.8f, coneAngle: 28f);
+            var mLgt = TryAttachTransientLight(muzGo, plasmaCol, isHeavyCannon ? 16f : 10f, isHeavyCannon ? 42f : 24f, highPriority: true);
+            muzGo.AddComponent<AC4TempExpandFade>().SetupRenderers(mRends, mLgt, Vector3.one * 0.7f, Vector3.one * 2.1f, dur * 0.85f, mPs);
+
+            if (didHit)
+            {
+                var impGo = new GameObject("AC4_PlasmaImpact");
+                impGo.transform.position = end;
+                Quaternion nRot = SafeLookRotation(hitNormal.sqrMagnitude > 0.01f ? hitNormal : -dir);
+                var iRends = new List<Renderer>(4);
+                SpawnSfxMesh("sfx_s1220", impGo.transform, Vector3.zero, Quaternion.identity, Vector3.one * (isHeavyCannon ? 1.8f : 1.0f), hdrOuter, 3165, iRends);
+                SpawnSfxMesh("sfx_s0050", impGo.transform, Vector3.zero, Quaternion.identity, Vector3.one * (isHeavyCannon ? 0.9f : 0.5f), hdrCore, 3169, iRends);
+                SpawnSfxMesh("sfx_s0600", impGo.transform, Vector3.zero, nRot, Vector3.one * (isHeavyCannon ? 0.85f : 0.45f), hdrCore, 3171, iRends, texOverride: "s0600");
+                var pVort = AddAc4ParticleBurst(impGo.transform, "s1038", true, hdrOuter, isHeavyCannon ? 26 : 16, 0.55f, 8f, isHeavyCannon ? 36f : 22f, isHeavyCannon ? 3.2f : 1.8f, 0.25f, 1.8f);
+                var pSpk = AddAc4ParticleBurst(impGo.transform, "s1004", true, hdrCore, 18, 0.40f, 16f, 44f, 0.95f, 0.05f, 0.55f, stretch: true);
+                var iLgt = TryAttachTransientLight(impGo, plasmaCol, isHeavyCannon ? 22f : 13f, isHeavyCannon ? 55f : 32f, highPriority: true);
+                impGo.AddComponent<AC4TempExpandFade>().SetupRenderers(iRends, iLgt, Vector3.one * 1.0f, Vector3.one * (isHeavyCannon ? 7.5f : 4.2f), 0.50f, pVort, pSpk);
+            }
+
+            go.AddComponent<AC4BeamFade>().Setup(lr, olr, dur);
+        }
+
+        public static void SpawnKojimaBlast(Vector3 start, Vector3 end, Color kojimaCol, bool isHeavyCannon, bool didHit, Vector3 hitNormal, bool hitArmor)
+        {
+            EnsureProbed();
+            Vector3 span = end - start;
+            float len = Mathf.Max(1f, span.magnitude);
+            Vector3 dir = span / len;
+            Quaternion beamRot = SafeLookRotation(dir);
+            float dur = isHeavyCannon ? 0.58f : 0.36f;
+
+            var go = new GameObject("AC4_KojimaBeam");
+            Color hdrCore = Color.Lerp(kojimaCol, Color.white, 0.78f) * 3.8f;
+            Color hdrKoji = kojimaCol * 3.0f;
+            Color hdrEmerald = new Color(0.16f, 1.0f, 0.64f) * 2.8f;
+
+            // 1. Razor white-jade Kojima core + massive emerald containment shroud
+            var lrCore = go.AddComponent<LineRenderer>();
+            lrCore.positionCount = 2;
+            lrCore.SetPosition(0, start);
+            lrCore.SetPosition(1, end);
+            lrCore.startWidth = isHeavyCannon ? 1.55f : 0.72f;
+            lrCore.endWidth = isHeavyCannon ? 1.25f : 0.58f;
+            lrCore.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial("s1100", hdrCore, 3210);
+            lrCore.startColor = Color.white;
+            lrCore.endColor = hdrCore;
+            lrCore.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            var shroudObj = new GameObject("AC4_KojimaShroud");
+            shroudObj.transform.SetParent(go.transform, false);
+            var lrShroud = shroudObj.AddComponent<LineRenderer>();
+            lrShroud.positionCount = 2;
+            lrShroud.SetPosition(0, start);
+            lrShroud.SetPosition(1, end);
+            lrShroud.startWidth = isHeavyCannon ? 4.4f : 2.1f;
+            lrShroud.endWidth = isHeavyCannon ? 3.5f : 1.7f;
+            lrShroud.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial("s1004", hdrKoji, 3204);
+            lrShroud.startColor = new Color(kojimaCol.r, kojimaCol.g, kojimaCol.b, 0.85f);
+            lrShroud.endColor = new Color(kojimaCol.r, kojimaCol.g, kojimaCol.b, 0.25f);
+            lrShroud.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            // 2. Counter-rotating helical KP ribbons twisting down the Kojima beam
+            var helixA = new GameObject("AC4_KojimaHelixA");
+            helixA.transform.SetParent(go.transform, false);
+            var lrHelixA = CreateHelicalBeamRenderer(helixA, start, end, 28, isHeavyCannon ? 2.6f : 1.3f, 4.2f, 0f, isHeavyCannon ? 0.65f : 0.34f, hdrCore, "s1038", 3207);
+
+            var helixB = new GameObject("AC4_KojimaHelixB");
+            helixB.transform.SetParent(go.transform, false);
+            var lrHelixB = CreateHelicalBeamRenderer(helixB, start, end, 28, isHeavyCannon ? 2.6f : 1.3f, -4.2f, Mathf.PI, isHeavyCannon ? 0.55f : 0.28f, hdrEmerald, "s1100", 3208);
+
+            // 3. Kojima muzzle ignition dome, PA hex aperture, and shock-rings spaced along barrel axis
+            var muzGo = new GameObject("AC4_KojimaMuzzle");
+            muzGo.transform.position = start;
+            muzGo.transform.rotation = beamRot;
+            var mRends = new List<Renderer>(8);
+            SpawnSfxMesh("sfx_s1220", muzGo.transform, Vector3.zero, Quaternion.identity,
+                Vector3.one * (isHeavyCannon ? 2.1f : 1.1f), hdrKoji, 3164, mRends, texOverride: "s0600");
+            SpawnSfxMesh("sfx_s1224", muzGo.transform, Vector3.zero, Quaternion.identity,
+                Vector3.one * (isHeavyCannon ? 0.34f : 0.18f), hdrCore, 3168, mRends, texOverride: "s1224");
+            SpawnSfxMesh("sfx_s1170", muzGo.transform, Vector3.zero, Quaternion.Euler(0f, 180f, 0f),
+                Vector3.one * (isHeavyCannon ? 3.2f : 1.8f), hdrCore, 3172, mRends);
+            int ringCnt = isHeavyCannon ? 4 : 2;
+            for (int r = 0; r < ringCnt; r++)
+            {
+                float zOff = 6f + r * (isHeavyCannon ? 28f : 18f);
+                if (zOff >= len * 0.8f) break;
+                float rScl = (isHeavyCannon ? 0.72f : 0.42f) * (1f - r * 0.14f);
+                SpawnSfxMesh("sfx_s0600", muzGo.transform, Vector3.forward * zOff, Quaternion.Euler(0f, 0f, r * 35f),
+                    Vector3.one * rScl, hdrKoji, 3166 + r, mRends, texOverride: "s0600");
+            }
+            var mPs = AddAc4ParticleBurst(muzGo.transform, "s1038", true, hdrEmerald, isHeavyCannon ? 30 : 16, 0.48f, 10f, 34f, isHeavyCannon ? 2.2f : 1.3f, 0.15f, 1.4f, coneAngle: 35f);
+            var mLgt = TryAttachTransientLight(muzGo, kojimaCol, isHeavyCannon ? 24f : 14f, isHeavyCannon ? 72f : 38f, highPriority: true);
+            muzGo.AddComponent<AC4TempExpandFade>().SetupRenderers(mRends, mLgt, Vector3.one * 0.85f, Vector3.one * (isHeavyCannon ? 2.9f : 1.9f), dur * 0.82f, mPs);
+
+            // 4. Cataclysmic Kojima Particle blast dome at impact
+            if (didHit)
+            {
+                if (isHeavyCannon && _noWarheadAirEffect != null)
+                {
+                    var noFx = UnityEngine.Object.Instantiate(_noWarheadAirEffect, end, Quaternion.identity);
+                    StripGameLogicComponents(noFx);
+                    RegisterTransientFx(noFx);
+                    noFx.transform.localScale = Vector3.one * 1.45f;
+                    foreach (var ps in noFx.GetComponentsInChildren<ParticleSystem>(true)) ps.Play(true);
+                    UnityEngine.Object.Destroy(noFx, 5.5f);
+                }
+
+                var impGo = new GameObject("AC4_KojimaImpact");
+                impGo.transform.position = end;
+                Quaternion nRot = SafeLookRotation(hitNormal.sqrMagnitude > 0.01f ? hitNormal : -dir);
+                var iRends = new List<Renderer>(6);
+                SpawnSfxMesh("sfx_s1220", impGo.transform, Vector3.zero, Quaternion.identity, Vector3.one * (isHeavyCannon ? 2.4f : 1.2f), hdrKoji, 3160, iRends, texOverride: "s0600");
+                SpawnSfxMesh("sfx_s1224", impGo.transform, Vector3.zero, Quaternion.identity, Vector3.one * (isHeavyCannon ? 0.45f : 0.22f), hdrCore, 3164, iRends, texOverride: "s1224");
+                SpawnSfxMesh("sfx_s0600", impGo.transform, Vector3.zero, nRot, Vector3.one * (isHeavyCannon ? 1.15f : 0.55f), hdrCore, 3168, iRends, texOverride: "s0600");
+                SpawnSfxMesh("sfx_s0050", impGo.transform, Vector3.zero, Quaternion.identity, Vector3.one * (isHeavyCannon ? 1.1f : 0.55f), hdrEmerald, 3170, iRends);
+
+                var kpCloud = AddAc4ParticleBurst(impGo.transform, "s1201", true, hdrEmerald, isHeavyCannon ? 26 : 14, 0.72f, 14f, isHeavyCannon ? 55f : 28f, isHeavyCannon ? 6.5f : 3.2f, isHeavyCannon ? 11f : 5f, 2.4f);
+                var kpSparks = AddAc4ParticleBurst(impGo.transform, "s1004", true, hdrCore, isHeavyCannon ? 34 : 18, 0.50f, 22f, isHeavyCannon ? 68f : 36f, 1.3f, 0.06f, 1.2f, stretch: true);
+                var iLgt = TryAttachTransientLight(impGo, kojimaCol, isHeavyCannon ? 30f : 18f, isHeavyCannon ? 95f : 48f, highPriority: true);
+                impGo.AddComponent<AC4TempExpandFade>().SetupRenderers(iRends, iLgt, Vector3.one * (isHeavyCannon ? 2.2f : 1.0f), Vector3.one * (isHeavyCannon ? 18f : 7.5f), isHeavyCannon ? 0.70f : 0.46f, kpCloud, kpSparks);
+            }
+
+            go.AddComponent<AC4BeamFade>().SetupMulti(new[] { lrCore, lrShroud, lrHelixA, lrHelixB }, dur);
+        }
+
+        private static LineRenderer CreateHelicalBeamRenderer(
+            GameObject host, Vector3 start, Vector3 end, int segments,
+            float radius, float turns, float phaseOffset, float lineWidth, Color col, string texKey, int rq)
+        {
+            var lr = host.AddComponent<LineRenderer>();
+            lr.positionCount = segments + 1;
+            Vector3 span = end - start;
+            float len = Mathf.Max(1f, span.magnitude);
+            Vector3 fwd = span / len;
+            Vector3 right = Vector3.Cross(fwd, Mathf.Abs(fwd.y) < 0.9f ? Vector3.up : Vector3.right).normalized;
+            Vector3 up = Vector3.Cross(right, fwd).normalized;
+
+            for (int i = 0; i <= segments; i++)
+            {
+                float t = (float)i / segments;
+                float env = Mathf.Sin(t * Mathf.PI);
+                float ang = t * turns * Mathf.PI * 2f + phaseOffset;
+                Vector3 pt = Vector3.Lerp(start, end, t) + (right * Mathf.Cos(ang) + up * Mathf.Sin(ang)) * (radius * env);
+                lr.SetPosition(i, pt);
+            }
+
+            lr.startWidth = lineWidth;
+            lr.endWidth = lineWidth * 0.65f;
+            lr.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial(texKey, col, rq);
+            lr.startColor = col;
+            lr.endColor = new Color(col.r, col.g, col.b, 0.22f);
+            lr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return lr;
         }
 
         public static void SpawnBladeSlash(Transform origin, Vector3 localDir, Color bladeCol, float range, bool isRight)
@@ -566,6 +857,7 @@ namespace ArmoredCore4NO
                 _lastNoMuzzleTime = now;
                 var noFx = UnityEngine.Object.Instantiate(_noGunMuzzleFlashTemplate, pos, rot);
                 StripGameLogicComponents(noFx);
+                RegisterTransientFx(noFx);
                 noFx.transform.localScale = Vector3.one * Mathf.Clamp(scale, 0.5f, 2.2f);
                 foreach (var ps in noFx.GetComponentsInChildren<ParticleSystem>(true)) ps.Play(true);
                 UnityEngine.Object.Destroy(noFx, 1.2f);
@@ -656,43 +948,43 @@ namespace ArmoredCore4NO
             EnsureProbed();
             string sub = (part?.subCategory ?? "").ToUpperInvariant();
             bool isHeavyShell = sub.Contains("GRENADE") || sub.Contains("BAZOOKA") || sub.Contains("ROCKET") || sub.Contains("CANNON");
-            bool isEnergy = sub.Contains("LASER") || sub.Contains("PLASMA") || sub.Contains("KOJIMA") || sub.Contains("RAILGUN");
+            bool isEnergy = sub.Contains("LASER") || sub.Contains("PLASMA") || sub.Contains("KOJIMA") || sub.Contains("RAIL") || sub.Contains("PULSE");
 
-            Color hdr = Color.Lerp(tint, Color.white, 0.35f) * 2.8f;
+            Color hdr = Color.Lerp(tint, Color.white, 0.55f) * 3.8f;
             GameObject vis;
             if (isHeavyShell && !isEnergy)
             {
                 vis = SpawnSfxMesh("sfx_s1275", hostProj, Vector3.zero, Quaternion.identity,
-                    Vector3.one * 0.65f, hdr, 3155, sharedMat: true)
+                    new Vector3(1.15f, 1.15f, 4.0f), hdr, 3155, sharedMat: true)
                     ?? SpawnSfxMesh("sfx_s1005", hostProj, Vector3.zero, Quaternion.identity,
-                    Vector3.one, hdr, 3155, sharedMat: true);
+                    new Vector3(1.15f, 1.15f, 4.2f), hdr, 3155, sharedMat: true);
             }
-            else if (isEnergy || sub.Contains("RAILGUN"))
+            else if (isEnergy || sub.Contains("RAIL"))
             {
                 vis = SpawnSfxMesh("sfx_s1142", hostProj, Vector3.zero, Quaternion.identity,
-                    Vector3.one * 0.85f, hdr, 3160, sharedMat: true)
+                    new Vector3(1.25f, 1.25f, 5.2f), hdr, 3160, sharedMat: true)
                     ?? SpawnSfxMesh("sfx_s1005", hostProj, Vector3.zero, Quaternion.identity,
-                    Vector3.one, hdr, 3160, sharedMat: true);
+                    new Vector3(1.25f, 1.25f, 5.2f), hdr, 3160, sharedMat: true);
             }
             else
             {
                 vis = SpawnSfxMesh("sfx_s1005", hostProj, Vector3.zero, Quaternion.identity,
-                    new Vector3(0.42f, 0.42f, 1.35f), hdr, 3160, sharedMat: true);
+                    new Vector3(0.90f, 0.90f, 5.2f), hdr, 3160, sharedMat: true);
             }
 
             var tr = hostProj.gameObject.AddComponent<TrailRenderer>();
-            tr.time = isHeavyShell ? 0.38f : 0.16f;
-            tr.startWidth = isHeavyShell ? 0.42f : (isEnergy ? 0.36f : 0.20f);
-            tr.endWidth = 0.02f;
+            tr.time = isHeavyShell ? 0.44f : (isEnergy ? 0.34f : 0.28f);
+            tr.startWidth = isHeavyShell ? 1.15f : (isEnergy ? 1.05f : 0.65f);
+            tr.endWidth = 0.08f;
             tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             if (!isEnergy && !isHeavyShell && _noTracerMaterial != null)
             {
                 if (_sharedNoTracerMat == null)
                 {
                     _sharedNoTracerMat = new Material(_noTracerMaterial);
-                    _sharedNoTracerMat.color = Color.white * 2.4f;
+                    _sharedNoTracerMat.color = Color.white * 3.8f;
                     if (_sharedNoTracerMat.HasProperty("_EmissionColor"))
-                        _sharedNoTracerMat.SetColor("_EmissionColor", Color.white * 2.4f);
+                        _sharedNoTracerMat.SetColor("_EmissionColor", Color.white * 3.8f);
                 }
                 tr.sharedMaterial = _sharedNoTracerMat;
             }
@@ -700,7 +992,7 @@ namespace ArmoredCore4NO
             {
                 tr.sharedMaterial = AC4Colorizer.GetCachedAdditiveVfxMaterial(isEnergy ? "s1100" : "s1004", hdr, 3190);
             }
-            tr.startColor = Color.Lerp(tint, Color.white, 0.45f);
+            tr.startColor = Color.Lerp(tint, Color.white, 0.60f);
             tr.endColor = new Color(tint.r, tint.g, tint.b, 0f);
             return vis;
         }
@@ -773,6 +1065,113 @@ namespace ArmoredCore4NO
             return tr;
         }
 
+        private static readonly List<GameObject> _transientFx = new List<GameObject>(256);
+
+        public static void RegisterTransientFx(GameObject go)
+        {
+            if (go == null) return;
+            if (_transientFx.Count > 220)
+            {
+                for (int i = _transientFx.Count - 1; i >= 0; i--)
+                {
+                    if (_transientFx[i] == null) _transientFx.RemoveAt(i);
+                }
+            }
+            if (!_transientFx.Contains(go))
+                _transientFx.Add(go);
+        }
+
+        public static void ClearHandlesParticlesAndPlumes(AC4AssemblyHandles h)
+        {
+            if (h == null) return;
+            DisablePlumeList(h.mainPlumes);
+            DisablePlumeList(h.backPlumes);
+            DisablePlumeList(h.sidePlumesL);
+            DisablePlumeList(h.sidePlumesR);
+            DisablePlumeList(h.obPlumes);
+
+            if (h.root != null)
+            {
+                var pss = h.root.GetComponentsInChildren<ParticleSystem>(true);
+                for (int i = 0; i < pss.Length; i++)
+                {
+                    if (pss[i] != null) pss[i].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+                var trs = h.root.GetComponentsInChildren<TrailRenderer>(true);
+                for (int i = 0; i < trs.Length; i++)
+                {
+                    if (trs[i] != null) trs[i].Clear();
+                }
+            }
+        }
+
+        private static void DisablePlumeList(List<GameObject> plumes)
+        {
+            if (plumes == null) return;
+            for (int i = 0; i < plumes.Count; i++)
+            {
+                var p = plumes[i];
+                if (p == null) continue;
+                var pss = p.GetComponentsInChildren<ParticleSystem>(true);
+                for (int k = 0; k < pss.Length; k++)
+                {
+                    if (pss[k] != null) pss[k].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+                if (p.activeSelf) p.SetActive(false);
+            }
+        }
+
+        public static void DespawnAllTransientParticles(bool clearAllUnitPlumes = true)
+        {
+            AC4Projectile.ClearPausedParticlesAndTrails();
+
+            for (int i = _transientFx.Count - 1; i >= 0; i--)
+            {
+                var fx = _transientFx[i];
+                _transientFx.RemoveAt(i);
+                if (fx == null) continue;
+                var pss = fx.GetComponentsInChildren<ParticleSystem>(true);
+                for (int k = 0; k < pss.Length; k++)
+                {
+                    if (pss[k] != null) pss[k].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                }
+                var trs = fx.GetComponentsInChildren<TrailRenderer>(true);
+                for (int k = 0; k < trs.Length; k++)
+                {
+                    if (trs[k] != null) trs[k].Clear();
+                }
+                UnityEngine.Object.Destroy(fx);
+            }
+
+            if (AC4Session.PlayerHandles != null)
+                ClearHandlesParticlesAndPlumes(AC4Session.PlayerHandles);
+
+            if (clearAllUnitPlumes && UnitRegistry.allUnits != null)
+            {
+                for (int i = 0; i < UnitRegistry.allUnits.Count; i++)
+                {
+                    if (UnitRegistry.allUnits[i] is AC4NextUnit nextU && nextU != null)
+                    {
+                        var pss = nextU.GetComponentsInChildren<ParticleSystem>(true);
+                        for (int k = 0; k < pss.Length; k++)
+                        {
+                            if (pss[k] != null) pss[k].Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                        }
+                        var trs = nextU.GetComponentsInChildren<TrailRenderer>(true);
+                        for (int k = 0; k < trs.Length; k++)
+                        {
+                            if (trs[k] != null) trs[k].Clear();
+                        }
+                        foreach (var tr in nextU.GetComponentsInChildren<Transform>(true))
+                        {
+                            if (tr != null && tr.name == "AC4_Plume" && tr.gameObject.activeSelf)
+                                tr.gameObject.SetActive(false);
+                        }
+                    }
+                }
+            }
+        }
+
         public static void DetachAndFadeTrails(List<ParticleSystem> trails, TrailRenderer tr, GameObject visualObj)
         {
             if (trails != null)
@@ -782,6 +1181,7 @@ namespace ArmoredCore4NO
                     if (ps == null) continue;
                     ps.transform.SetParent(null, true);
                     ps.Stop(true, ParticleSystemStopBehavior.StopEmitting);
+                    RegisterTransientFx(ps.gameObject);
                     UnityEngine.Object.Destroy(ps.gameObject, 4.5f);
                 }
             }
@@ -789,6 +1189,7 @@ namespace ArmoredCore4NO
             {
                 tr.emitting = false;
                 tr.transform.SetParent(null, true);
+                RegisterTransientFx(tr.gameObject);
                 UnityEngine.Object.Destroy(tr.gameObject, tr.time + 0.25f);
             }
             if (visualObj != null)
@@ -812,6 +1213,7 @@ namespace ArmoredCore4NO
 
         public void SetupRenderers(List<Renderer> rends, Light lgt, Vector3 s0, Vector3 s1, float dur, ParticleSystem ps1 = null, ParticleSystem ps2 = null)
         {
+            AC4VfxBank.RegisterTransientFx(gameObject);
             _rends = rends;
             _lgt = lgt;
             _hasTrackedLight = lgt != null;
@@ -904,15 +1306,70 @@ namespace ArmoredCore4NO
         }
     }
 
+    public class AC4PlumeFlicker : MonoBehaviour
+    {
+        private Vector3 _baseScale = Vector3.one;
+        private float _freqA;
+        private float _freqB;
+        private float _ampRad;
+        private float _ampLen;
+        private float _phase;
+        private bool _hasScale;
+
+        public void Setup(float scale, bool isOb)
+        {
+            _freqA = isOb ? 32f : 24f;
+            _freqB = isOb ? 49f : 37f;
+            _ampRad = isOb ? 0.11f : 0.08f;
+            _ampLen = isOb ? 0.24f : 0.16f;
+            _phase = UnityEngine.Random.Range(0f, 6.283f);
+            _hasScale = false;
+        }
+
+        private void OnEnable()
+        {
+            if (!_hasScale)
+            {
+                _baseScale = transform.localScale;
+                if (_baseScale.sqrMagnitude < 1e-4f) _baseScale = Vector3.one;
+                _hasScale = true;
+            }
+        }
+
+        private void Update()
+        {
+            if (!_hasScale || Time.timeScale <= 0.001f) return;
+            float t = Time.unscaledTime + _phase;
+            float p1 = Mathf.Sin(t * _freqA);
+            float p2 = Mathf.Cos(t * _freqB);
+            float rMul = 1f + p1 * _ampRad;
+            float zMul = 1f + (p1 * 0.6f + p2 * 0.4f) * _ampLen;
+            transform.localScale = new Vector3(_baseScale.x * rMul, _baseScale.y * rMul, _baseScale.z * zMul);
+        }
+    }
+
     public class AC4BeamFade : MonoBehaviour
     {
-        private LineRenderer _a, _b;
-        private float _dur, _t, _wA0, _wB0;
+        private LineRenderer[] _lines;
+        private float[] _w0s;
+        private float _dur, _t;
 
         public void Setup(LineRenderer a, LineRenderer b, float dur)
         {
-            _a = a; _b = b; _dur = Mathf.Max(0.05f, dur);
-            _wA0 = a.startWidth; _wB0 = b.startWidth;
+            SetupMulti(new[] { a, b }, dur);
+        }
+
+        public void SetupMulti(LineRenderer[] lines, float dur)
+        {
+            AC4VfxBank.RegisterTransientFx(gameObject);
+            _lines = lines;
+            _dur = Mathf.Max(0.05f, dur);
+            if (lines != null)
+            {
+                _w0s = new float[lines.Length];
+                for (int i = 0; i < lines.Length; i++)
+                    _w0s[i] = lines[i] != null ? lines[i].startWidth : 0f;
+            }
         }
 
         private void Update()
@@ -920,8 +1377,16 @@ namespace ArmoredCore4NO
             _t += Time.deltaTime;
             float u = Mathf.Clamp01(_t / _dur);
             float k = 1f - u;
-            if (_a != null) { _a.startWidth = _wA0 * k; _a.endWidth = _wA0 * k * 0.7f; }
-            if (_b != null) { _b.startWidth = _wB0 * k; _b.endWidth = _wB0 * k * 0.7f; }
+            if (_lines != null)
+            {
+                for (int i = 0; i < _lines.Length; i++)
+                {
+                    var lr = _lines[i];
+                    if (lr == null) continue;
+                    lr.startWidth = _w0s[i] * k;
+                    lr.endWidth = _w0s[i] * k * 0.72f;
+                }
+            }
             if (_t >= _dur) Destroy(gameObject);
         }
     }
