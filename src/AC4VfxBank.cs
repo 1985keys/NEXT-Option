@@ -25,6 +25,7 @@ namespace ArmoredCore4NO
         private static GameObject _noGunGroundImpact;
         private static GameObject _noGunWaterImpact;
         private static GameObject _noGunMuzzleFlashTemplate;
+        private static GameObject _noFlarePrefab;
         private static Material _noTracerMaterial;
 
         private static readonly BindingFlags BF = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
@@ -67,6 +68,61 @@ namespace ArmoredCore4NO
 
             try { CacheGunImpactAndTracerVfx(); }
             catch (Exception ex) { AC4Plugin.Log?.LogWarning($"AC4 VFX Gun probe: {ex.Message}"); }
+
+            try { CacheFlarePrefab(); }
+            catch (Exception ex) { AC4Plugin.Log?.LogWarning($"AC4 VFX Flare probe: {ex.Message}"); }
+        }
+
+        private static void CacheFlarePrefab()
+        {
+            if (_noFlarePrefab != null || Encyclopedia.i?.aircraft == null) return;
+            foreach (var acDef in Encyclopedia.i.aircraft)
+            {
+                if (acDef?.unitPrefab == null) continue;
+                var fe = acDef.unitPrefab.GetComponentInChildren<FlareEjector>(true);
+                if (fe == null) continue;
+                var fp = ReadField<GameObject>(fe, "flarePrefab");
+                if (fp != null && fp.GetComponent<IRFlare>() != null)
+                {
+                    _noFlarePrefab = fp;
+                    return;
+                }
+            }
+        }
+
+        public static bool SpawnNativeFlares(Unit ownerUnit, Transform emitterPivot, Vector3 originWorld, Vector3 carrierVel, int count)
+        {
+            EnsureProbed();
+            if (_noFlarePrefab == null) return false;
+            Transform launchT = emitterPivot != null ? emitterPivot : ownerUnit?.transform;
+            Vector3 right = launchT != null ? launchT.right : Vector3.right;
+            Vector3 up = launchT != null ? launchT.up : Vector3.up;
+            Vector3 fwd = launchT != null ? launchT.forward : Vector3.forward;
+
+            for (int i = 0; i < count; i++)
+            {
+                float lr = (i & 1) == 0 ? 1f : -1f;
+                Vector3 side = (right * lr + up * UnityEngine.Random.Range(0.28f, 0.72f) - fwd * UnityEngine.Random.Range(0.25f, 0.55f)).normalized;
+                Vector3 ejectVel = carrierVel * 0.72f + side * UnityEngine.Random.Range(34f, 56f);
+
+                GameObject flGo = UnityEngine.Object.Instantiate(_noFlarePrefab, originWorld, Quaternion.LookRotation(side));
+                flGo.transform.position = originWorld;
+                var ir = flGo.GetComponent<IRFlare>();
+                if (ir != null)
+                {
+                    var tmpAnchor = new GameObject("AC4_FlareLaunchPt");
+                    if (ownerUnit != null) tmpAnchor.transform.SetParent(ownerUnit.transform, true);
+                    tmpAnchor.transform.position = originWorld;
+                    ir.LaunchFlare(null, tmpAnchor.transform, ejectVel);
+                    UnityEngine.Object.Destroy(tmpAnchor, 0.05f);
+                }
+            }
+            return true;
+        }
+
+        public static void SpawnEmpHackPulse(Vector3 pos, Color col, float radius = 120f)
+        {
+            SpawnAssaultArmorBlast(pos, new Color(0.25f, 0.85f, 1.0f), Mathf.Clamp(radius, 35f, 160f));
         }
 
         private static T ReadField<T>(object obj, string name) where T : class

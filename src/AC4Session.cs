@@ -93,6 +93,8 @@ namespace ArmoredCore4NO
                 return true;
             if (u is AC4NextUnit nextU && nextU.IsLocalPlayerOwned)
                 return true;
+            if (u is AC4ArmsFortUnit afCheck && afCheck.IsNeutralEvil)
+                return false;
             if ((_cachedLocalAircraft != null && u == _cachedLocalAircraft) || (_prevAircraft != null && u == _prevAircraft))
                 return true;
             if (u is Aircraft && GameManager.IsLocalAircraft(u))
@@ -113,6 +115,7 @@ namespace ArmoredCore4NO
                 try { uHq = u.NetworkHQ; } catch { }
             }
             if (uHq == null && u is AC4NextUnit ac4u) uHq = ac4u.RecordedHQ;
+            if (uHq == null && u is AC4ArmsFortUnit afAllyU) uHq = afAllyU.RecordedHQ;
 
             if (myHq != null && uHq == myHq)
                 return true;
@@ -131,11 +134,39 @@ namespace ArmoredCore4NO
             return false;
         }
 
+        public static bool IsTargetableHostile(Unit u, FactionHQ attackerHq = null, bool attackerIsNeutralEvil = false)
+        {
+            if (u == null || !u.gameObject.activeInHierarchy || u.disabled || u.Networkdisabled || u.unitState == Unit.UnitState.Destroyed)
+                return false;
+            if (u is PilotDismounted || u is Missile)
+                return false;
+            if (u is AC4NextUnit nextU && nextU.IsNeutralEvil)
+                return !attackerIsNeutralEvil;
+            if (u is AC4ArmsFortUnit afHostile && afHostile.IsNeutralEvil)
+                return !attackerIsNeutralEvil;
+
+            FactionHQ uHq = u.MapHQ ?? u.Editor_HQ;
+            if (uHq == null) { try { uHq = u.NetworkHQ; } catch { } }
+            if (uHq == null && u is AC4NextUnit ac4u) uHq = ac4u.RecordedHQ;
+            if (uHq == null && u is AC4GruntUnit gruntU) uHq = gruntU.RecordedHQ;
+            if (uHq == null && u is AC4ArmsFortUnit afHostileHq) uHq = afHostileHq.RecordedHQ;
+            if (uHq == null)
+                return false;
+
+            if (attackerIsNeutralEvil)
+                return true;
+            if (attackerHq == null)
+                return !IsSelfOrAlly(u);
+            return uHq != attackerHq && (attackerHq.faction == null || uHq.faction != attackerHq.faction);
+        }
+
         private static Aircraft _prevAircraft;
         private static string _toastMsg;
         private static float _toastTimer;
         private static bool _wasGamePaused;
         private static bool _autoDeboardedForPause;
+        private static int _lastLevelInstanceId = int.MinValue;
+        private static bool _wasInMenuState = true;
 
         public static string CurrentToast => _toastTimer > 0f ? _toastMsg : null;
 
@@ -153,7 +184,7 @@ namespace ArmoredCore4NO
 
         public static void SyncFlightControlsAndCursor()
         {
-            if (AC4GarageUI.IsOpen)
+            if (AC4GarageUI.IsOpen || AC4ArmsFortManager.CheatMenuOpen)
             {
                 Cursor.lockState = CursorLockMode.None;
                 Cursor.visible = true;
@@ -174,7 +205,19 @@ namespace ArmoredCore4NO
         public static void Tick()
         {
             if (_toastTimer > 0f) _toastTimer -= Time.unscaledDeltaTime;
+            AC4VoiceManager.Tick(Time.unscaledDeltaTime);
+            AC4ArmsFortManager.Tick(Time.unscaledDeltaTime);
             AC4SaveData.TickSaveFlush(Time.unscaledDeltaTime);
+
+            bool inMenu = GameManager.gameState == GameState.Menu || GameManager.gameState == GameState.Uninitialized;
+            int levelId = NetworkSceneSingleton<LevelInfo>.i != null ? NetworkSceneSingleton<LevelInfo>.i.GetInstanceID() : 0;
+            if ((inMenu && !_wasInMenuState) || (!inMenu && levelId != 0 && levelId != _lastLevelInstanceId))
+            {
+                AC4ArmsFortManager.OnMissionReset();
+                if (inMenu) AC4ArmsFortManager.CheatMenuOpen = false;
+            }
+            _wasInMenuState = inMenu;
+            if (levelId != 0) _lastLevelInstanceId = levelId;
 
             try
             {
@@ -188,11 +231,6 @@ namespace ArmoredCore4NO
                         {
                             _autoDeboardedForPause = true;
                             EnterPausedFreeCam(silent: true);
-                        }
-                        else
-                        {
-                            PlayerAnimator?.DisableAllPlumes();
-                            AC4VfxBank.DespawnAllTransientParticles(clearAllUnitPlumes: true);
                         }
                     }
                 }
@@ -225,6 +263,11 @@ namespace ArmoredCore4NO
                     else
                         ToggleDeployOrBoard();
                 }
+                if (shiftHeld && (Input.GetKeyDown(KeyCode.Alpha9) || Input.GetKeyDown(KeyCode.Keypad9)))
+                {
+                    AC4ArmsFortManager.CheatMenuOpen = !AC4ArmsFortManager.CheatMenuOpen;
+                    SyncFlightControlsAndCursor();
+                }
 
                 if (!isPaused && PlayerNext != null && PlayerNext.activeInHierarchy && PlayerMotor != null)
                 {
@@ -250,6 +293,7 @@ namespace ArmoredCore4NO
                         PlayerFCS?.UpdateFCS(dt, AC4Camera.MainCam);
                         PlayerWeapons?.Step(dt, true);
                         AC4EnemyManager.TickEncounterRoll(dt);
+                        AC4GruntManager.TickGruntRoll(dt);
 
                         // Rebuild/destroy cleanly if AP depleted in combat
                         if (PlayerResources != null && PlayerResources.currentAP <= 0f)
@@ -262,6 +306,7 @@ namespace ArmoredCore4NO
                             AC4VfxBank.SpawnExplosion(PlayerNext.transform.position + Vector3.up * 6f, 3.2f, new Color(1f, 0.45f, 0.15f));
                             AC4SfxBank.PlayCue("se_bombs", 5, PlayerNext.transform.position, 1.0f);
                             SetToast("CRITICAL AP ZERO - NEXT DESTROYED");
+                            AC4ArmsFortManager.NotifyPlayerDeathOrEject();
                             DestroyAndDismount();
                         }
                     }
@@ -335,6 +380,7 @@ namespace ArmoredCore4NO
             string nm = AC4SaveData.Current?.activeLoadout?.name ?? "NEXT";
             SetToast($"BOARDED {nm}");
             AC4SfxBank.Play2D("se_fe", 1, 0.7f);
+            AC4VoiceManager.Play("combat_start", 12f, highPriority: true);
         }
 
         public static void SpawnAndBoardPlayerNext()
@@ -405,9 +451,11 @@ namespace ArmoredCore4NO
             string unitDisplayName = string.IsNullOrWhiteSpace(lo.name) ? "AC4 NEXT" : $"AC4 NEXT {lo.name}";
             PlayerUnit.InitNextUnit(unitDisplayName, hq, localPlayer, PlayerSpecs);
 
+            var armorProps = AC4NextUnit.BuildNextArmorProperties(PlayerSpecs);
             var dmgReceiver = root.AddComponent<AC4DamageReceiver>();
             dmgReceiver.resources = PlayerResources;
             dmgReceiver.unit = PlayerUnit;
+            dmgReceiver.armorProps = AC4NextUnit.CloneArmorProperties(armorProps);
             PlayerUnit.RegisterDamageable(dmgReceiver);
             if (PlayerHandles?.hitboxes != null)
             {
@@ -418,6 +466,7 @@ namespace ArmoredCore4NO
                         var subRecv = hb.gameObject.AddComponent<AC4DamageReceiver>();
                         subRecv.resources = PlayerResources;
                         subRecv.unit = PlayerUnit;
+                        subRecv.armorProps = AC4NextUnit.CloneArmorProperties(armorProps);
                     }
                 }
             }
@@ -441,20 +490,14 @@ namespace ArmoredCore4NO
             }
             AC4Multiplayer.BroadcastLocalSpawn(lo, pos, yaw);
             SyncFlightControlsAndCursor();
+            if (boardImmediately)
+                AC4VoiceManager.Play("combat_start", 12f, highPriority: true);
             AC4Plugin.Log.LogInfo($"Deployed AC4 NEXT '{lo.name}' at {pos} (AP={PlayerSpecs.totalAP}, PA={PlayerSpecs.paMax:F0}, piloting={boardImmediately})");
         }
 
         public static void EnterPausedFreeCam(bool silent = true)
         {
             IsPiloting = false;
-            if (PlayerMotor != null)
-            {
-                PlayerMotor.isOveredBoosting = false;
-                PlayerMotor.isQuickBoosting = false;
-                PlayerMotor.obChargeTimer = 0f;
-            }
-            PlayerAnimator?.DisableAllPlumes();
-            AC4VfxBank.DespawnAllTransientParticles(clearAllUnitPlumes: true);
             PlayerNext?.GetComponent<AC4LoopAudioHost>()?.StopAll();
 
             if (PlayerNext != null)
@@ -508,8 +551,6 @@ namespace ArmoredCore4NO
                 PlayerMotor.isQuickBoosting = false;
                 PlayerMotor.obChargeTimer = 0f;
             }
-            PlayerAnimator?.DisableAllPlumes();
-            AC4VfxBank.ClearHandlesParticlesAndPlumes(PlayerHandles);
             PlayerNext?.GetComponent<AC4LoopAudioHost>()?.StopAll();
 
             Aircraft retAc = _prevAircraft;
@@ -564,9 +605,41 @@ namespace ArmoredCore4NO
 
     public class AC4NextUnit : Unit, IRadarReturn
     {
+        public static readonly List<AC4NextUnit> ActiveNextUnits = new List<AC4NextUnit>(8);
+
         public FactionHQ RecordedHQ { get; private set; }
         public bool IsLocalPlayerOwned { get; private set; }
+        public bool IsNeutralEvil { get; set; }
         public Vector3 CurrentVelocity { get; private set; }
+
+        public static ArmorProperties BuildNextArmorProperties(AC4Specs specs)
+        {
+            float shellDef = specs != null ? specs.shellDef : 3200f;
+            float energyDef = specs != null ? specs.energyDef : 3000f;
+            return new ArmorProperties
+            {
+                pierceArmor = Mathf.Clamp(shellDef * 0.036f, 110f, 240f),
+                blastArmor = Mathf.Clamp(shellDef * 0.34f, 1050f, 1850f),
+                fireArmor = Mathf.Clamp(energyDef * 0.024f, 65f, 145f),
+                pierceTolerance = Mathf.Clamp(shellDef * 0.0045f, 12f, 26f),
+                blastTolerance = Mathf.Clamp(shellDef * 0.14f, 380f, 820f),
+                fireTolerance = Mathf.Clamp(energyDef * 0.0048f, 10f, 24f)
+            };
+        }
+
+        public static ArmorProperties CloneArmorProperties(ArmorProperties src)
+        {
+            if (src == null) return BuildNextArmorProperties(null);
+            return new ArmorProperties
+            {
+                pierceArmor = src.pierceArmor,
+                blastArmor = src.blastArmor,
+                fireArmor = src.fireArmor,
+                pierceTolerance = src.pierceTolerance,
+                blastTolerance = src.blastTolerance,
+                fireTolerance = src.fireTolerance
+            };
+        }
 
         private GridSquare _nextGridSquare;
         private float _gridTimer;
@@ -586,6 +659,8 @@ namespace ArmoredCore4NO
         public void NotifyIncomingMissile(Vector3 missilePos)
         {
             _lastMissileWarnTime = Time.unscaledTime;
+            if (IsLocalPlayerOwned)
+                AC4VoiceManager.Play("missile_alert", 18f);
         }
 
         public void SetVelocityAndAlt(Vector3 vel, float altAboveGround)
@@ -676,7 +751,8 @@ namespace ArmoredCore4NO
                 _cachedNextDef.radarSize = 24f;
                 _cachedNextDef.visibleRange = 32000f;
                 _cachedNextDef.iconRange = 32000f;
-                _cachedNextDef.mapIconSize = 1.25f;
+                _cachedNextDef.mapIconSize = 1.35f;
+                _cachedNextDef.mapOrient = true;
                 _cachedNextDef.captureStrength = 4.5f;
                 _cachedNextDef.captureDefense = 2.5f;
                 _cachedNextDef.value = 220f;
@@ -749,10 +825,17 @@ namespace ArmoredCore4NO
             {
                 foreach (var v in Encyclopedia.i.vehicles)
                 {
-                    if (v != null && v.mapIcon != null)
+                    if (v != null && v.mapIcon != null && v.mapIconSize > 0.1f)
                     {
                         donor = v;
                         if (v.captureStrength > 0f) break;
+                    }
+                }
+                if (donor == null && Encyclopedia.i.aircraft != null)
+                {
+                    foreach (var a in Encyclopedia.i.aircraft)
+                    {
+                        if (a != null && a.mapIcon != null) { donor = a; break; }
                     }
                 }
             }
@@ -808,9 +891,14 @@ namespace ArmoredCore4NO
                 {
                     hq.RegisterFactionUnit(this);
                 }
+                try { SceneSingleton<DynamicMap>.i?.AddIcon(persistentID); } catch { }
             }
 
+            if (!ActiveNextUnits.Contains(this))
+                ActiveNextUnits.Add(this);
+
             UpdateGridPresence();
+            PushTrackingToHQs();
         }
 
         public void UpdateGridPresence()
@@ -841,6 +929,10 @@ namespace ArmoredCore4NO
             if (NetworkSceneSingleton<LevelInfo>.i != null)
             {
                 BattlefieldGrid.UpdateUnit(this, ref _nextGridSquare);
+            }
+            if (DynamicMap.i != null && persistentID.IsValid && !DynamicMap.TryGetMapIcon(this, out _))
+            {
+                try { DynamicMap.i.AddIcon(persistentID); } catch { }
             }
         }
 
@@ -873,7 +965,11 @@ namespace ArmoredCore4NO
             if (_gridTimer <= 0f)
             {
                 _gridTimer = 0.25f;
-                UpdateGridPresence();
+                if (!ActiveNextUnits.Contains(this))
+                ActiveNextUnits.Add(this);
+
+            UpdateGridPresence();
+            DetectHostileAc4UnitsForPlayer();
             }
 
             // Broadcast tracking data to opposing HQs so ground/naval units, fighters, and Aces High spot us reliably
@@ -881,29 +977,65 @@ namespace ArmoredCore4NO
             if (_hqSpotTimer <= 0f)
             {
                 _hqSpotTimer = 0.45f;
-                PushTrackingToOpposingHQs();
+                PushTrackingToHQs();
             }
         }
 
-        private void PushTrackingToOpposingHQs()
+        private void PushTrackingToHQs()
         {
             try
             {
                 var allHqs = FactionRegistry.GetAllHQs();
-                if (allHqs == null || RecordedHQ == null) return;
+                if (allHqs == null) return;
                 foreach (var hq in allHqs)
                 {
-                    if (hq == null || hq == RecordedHQ) continue;
+                    if (hq == null) continue;
+                    if (!IsNeutralEvil && hq == RecordedHQ && !IsLocalPlayerOwned)
+                    {
+                        hq.RpcUpdateTrackingInfo(persistentID);
+                        continue;
+                    }
                     hq.RpcUpdateTrackingInfo(persistentID);
                 }
             }
             catch { }
         }
 
+        private void DetectHostileAc4UnitsForPlayer()
+        {
+            if (!IsLocalPlayerOwned || RecordedHQ == null) return;
+            Vector3 eye = transform.position + Vector3.up * 6f;
+
+            var afs = AC4ArmsFortUnit.ActiveAFs;
+            for (int i = 0; i < afs.Count; i++)
+            {
+                var af = afs[i];
+                if (af == null || af.disabled || !af.persistentID.IsValid) continue;
+                if (!af.IsNeutralEvil && af.RecordedHQ == RecordedHQ) continue;
+                float dist = Vector3.Distance(eye, af.transform.position);
+                if (dist > 14000f) continue;
+                if (dist <= 4500f || !Physics.Linecast(eye, af.GetBestSubPartAimPoint(eye), (int)PhysicsLayers.StaticsMask))
+                    RecordedHQ.RpcUpdateTrackingInfo(af.persistentID);
+            }
+
+            var grunts = AC4GruntUnit.ActiveGrunts;
+            for (int i = 0; i < grunts.Count; i++)
+            {
+                var g = grunts[i];
+                if (g == null || g.disabled || !g.persistentID.IsValid) continue;
+                if (g.RecordedHQ == RecordedHQ) continue;
+                float dist = Vector3.Distance(eye, g.transform.position);
+                if (dist > 6000f) continue;
+                if (dist <= 1800f || !Physics.Linecast(eye, g.transform.position + Vector3.up * 6f, (int)PhysicsLayers.StaticsMask))
+                    RecordedHQ.RpcUpdateTrackingInfo(g.persistentID);
+            }
+        }
+
         public void MarkKilledOrRemoved()
         {
             if (_cleanedUp) return;
             _cleanedUp = true;
+            ActiveNextUnits.Remove(this);
             try
             {
                 _nextGridSquare?.units.Remove(this);
@@ -919,6 +1051,7 @@ namespace ArmoredCore4NO
                 }
                 disabled = true;
                 unitState = UnitState.Destroyed;
+                UnitRegistry.UnregisterUnit(this);
                 if (DynamicMap.TryGetMapIcon(this, out var mapIcon) && mapIcon != null && DynamicMap.i != null)
                     DynamicMap.i.RemoveIcon(mapIcon);
             }
@@ -936,17 +1069,42 @@ namespace ArmoredCore4NO
     {
         public AC4Resources resources;
         public Unit unit;
+        public ArmorProperties armorProps;
+
+        public void TakeAC4Damage(float ac4Damage, float paShred, float rawRecordDmg, PersistentID dealerID)
+        {
+            if (resources == null) return;
+            if (unit != null && dealerID.IsValid && dealerID != unit.persistentID)
+                unit.RecordDamage(dealerID, rawRecordDmg);
+            resources.ApplyIncomingDamage(ac4Damage, paShred);
+        }
 
         public void TakeDamage(float pierceDamage, float blastDamage, float amountAffected, float fireDamage, float impactDamage, PersistentID dealerID)
         {
             if (resources == null) return;
-            // Scale incoming Nuclear Option HP damage (~20-350) into AC4 PA/AP scale (~700-12000)
-            float rawNo = pierceDamage + blastDamage * amountAffected + fireDamage * 0.5f;
-            float total = rawNo * 36f;
-            float shred = (impactDamage + blastDamage * 0.7f) * 32f;
+
+            var ap = armorProps ??= AC4NextUnit.BuildNextArmorProperties(null);
+            float affected = Mathf.Clamp01(amountAffected);
+
+            float pNet = pierceDamage > 0f ? Mathf.Max(pierceDamage - ap.pierceArmor, 0f) / Mathf.Max(ap.pierceTolerance, 0.5f) : 0f;
+            float pChip = pierceDamage > 1.5f ? Mathf.Min(pierceDamage, ap.pierceArmor) * 0.008f : 0f;
+            float bNet = blastDamage > 0f && affected > 0f ? Mathf.Max(blastDamage - ap.blastArmor, 0f) * affected / Mathf.Max(ap.blastTolerance, 1f) : 0f;
+            float bChip = blastDamage > 5f && affected > 0f ? Mathf.Min(blastDamage, ap.blastArmor) * affected * 0.0005f : 0f;
+            float fNet = fireDamage > 0f ? Mathf.Max(fireDamage - ap.fireArmor, 0f) / Mathf.Max(ap.fireTolerance, 0.5f) : 0f;
+
+            float noHp = pNet + pChip + bNet + bChip + fNet + impactDamage * 0.10f;
+            if (noHp <= 0.001f) return;
+
+            bool isNuclear = blastDamage >= 35000f;
+            bool isBlast = (blastDamage > 1.5f && pierceDamage <= 1f) || affected < 0.99f;
+
+            float rawAc4 = noHp * 52f;
+            float shred = pNet * 12f + bNet * 22f + fNet * 10f + impactDamage * 1.1f + pChip * 3.5f;
+
             if (unit != null && dealerID.IsValid && dealerID != unit.persistentID)
-                unit.RecordDamage(dealerID, rawNo);
-            resources.ApplyIncomingDamage(total, shred);
+                unit.RecordDamage(dealerID, noHp);
+
+            resources.ApplyNuclearOptionDamage(rawAc4, shred, isBlast, dealerID, isNuclear);
         }
 
         public void ApplyDamage(float pierceDamage, float blastDamage, float fireDamage, float impactDamage)
@@ -956,11 +1114,23 @@ namespace ArmoredCore4NO
 
         public void TakeShockwave(Vector3 origin, float overpressure, float blastPower)
         {
-            resources?.ApplyIncomingDamage(blastPower * 12f, overpressure * 28f);
+            if (resources == null) return;
+            bool isNuclear = blastPower >= 9.0f || overpressure >= 35000f;
+            if (isNuclear)
+            {
+                float nucDmg = Mathf.Max(blastPower * blastPower * 220f, overpressure * 0.35f);
+                float nucShred = Mathf.Max(blastPower * 180f, overpressure * 0.60f);
+                resources.ApplyNuclearOptionDamage(nucDmg, nucShred, isBlastOrShockwave: true, PersistentID.None, isNuclear: true);
+                return;
+            }
+            // Conventional explosions already call FragTrace.TakeDamage in the same frame; apply only concussive PA wear here.
+            float convShred = Mathf.Clamp(overpressure * 0.035f, 0f, 650f);
+            if (convShred > 1f)
+                resources.ApplyNuclearOptionDamage(0f, convShred, isBlastOrShockwave: true, PersistentID.None, isNuclear: false);
         }
 
         public void Detach(Vector3 velocity, Vector3 angularVelocity) { }
-        public ArmorProperties GetArmorProperties() => default;
+        public ArmorProperties GetArmorProperties() => armorProps ??= AC4NextUnit.BuildNextArmorProperties(null);
         public Unit GetUnit() => unit;
         public float GetMass() => 18f;
         public Transform GetTransform() => transform;

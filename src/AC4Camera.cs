@@ -6,12 +6,14 @@ namespace ArmoredCore4NO
     public static class AC4Camera
     {
         public static bool Active => (AC4Session.IsPiloting && AC4Session.PlayerNext != null)
-            || (AC4GarageUI.IsOpen && AC4GarageLogic.PreviewRoot != null && !AC4GarageLogic.UseStudioRenderTexture);
+            || (AC4GarageUI.IsOpen && AC4GarageLogic.PreviewRoot != null && !AC4GarageLogic.UseStudioRenderTexture)
+            || (!AC4GarageUI.IsOpen && AC4BossIntro.IsActive);
         public static Camera MainCam => (CameraStateManager.i != null && CameraStateManager.i.mainCamera != null)
             ? CameraStateManager.i.mainCamera
             : Camera.main;
         public static float YawDeg;
         public static float PitchDeg = 6f;
+        public static bool TargetFixation;
 
         private static float _curFov = 62f;
         private static readonly RaycastHit[] _camHits = new RaycastHit[32];
@@ -25,6 +27,7 @@ namespace ArmoredCore4NO
         {
             YawDeg = initialYaw;
             PitchDeg = 6f;
+            TargetFixation = false;
         }
 
         public static void RestoreMenuCamera()
@@ -67,14 +70,43 @@ namespace ArmoredCore4NO
                 cam.fieldOfView = 55f;
                 return;
             }
+            if (AC4BossIntro.IsActive)
+            {
+                AC4BossIntro.UpdateAndApplyCamera(cam);
+                return;
+            }
             if (next == null) return;
+
+            if (!AC4GarageUI.IsOpen && AC4Session.IsPiloting && !AC4BossIntro.IsActive && (Input.GetKeyDown(KeyCode.T) || Input.GetMouseButtonDown(2)))
+            {
+                TargetFixation = !TargetFixation;
+                AC4SfxBank.Play2D("se_fe", TargetFixation ? 1 : 2, 0.45f);
+                AC4Session.SetToast(TargetFixation ? "TARGET FIXATION: LOCKED [T/MMB]" : "TARGET FIXATION: OFF", 1.8f);
+            }
+
+            if (TargetFixation && AC4Session.PlayerFCS?.primaryTarget != null && !AC4Session.PlayerFCS.primaryTarget.disabled)
+            {
+                Vector3 tgtPt = AC4FCS.GetTargetAimPoint(AC4Session.PlayerFCS.primaryTarget);
+                Vector3 fixFocus = next.transform.position + Vector3.up * 7.8f;
+                Vector3 toTgt = tgtPt - fixFocus;
+                if (toTgt.sqrMagnitude > 1f)
+                {
+                    float wantYaw = Mathf.Atan2(toTgt.x, toTgt.z) * Mathf.Rad2Deg;
+                    float hLen = Mathf.Sqrt(toTgt.x * toTgt.x + toTgt.z * toTgt.z);
+                    float wantPitch = Mathf.Clamp(-Mathf.Atan2(toTgt.y, Mathf.Max(0.1f, hLen)) * Mathf.Rad2Deg, -62f, 62f);
+                    float dtFix = Time.deltaTime;
+                    YawDeg = Mathf.MoveTowardsAngle(YawDeg, wantYaw, dtFix * 460f);
+                    PitchDeg = Mathf.MoveTowardsAngle(PitchDeg, wantPitch, dtFix * 380f);
+                }
+            }
 
             if (!AC4GarageUI.IsOpen && Cursor.lockState == CursorLockMode.Locked)
             {
-                YawDeg += Input.GetAxis("Mouse X") * 2.4f;
-                PitchDeg = Mathf.Clamp(PitchDeg - Input.GetAxis("Mouse Y") * 2.0f, -65f, 65f);
+                float sens = TargetFixation ? 0.45f : 1.0f;
+                YawDeg += Input.GetAxis("Mouse X") * 2.4f * sens;
+                PitchDeg = Mathf.Clamp(PitchDeg - Input.GetAxis("Mouse Y") * 2.0f * sens, -65f, 65f);
             }
-            else if (!AC4GarageUI.IsOpen && Input.GetMouseButton(2))
+            else if (!AC4GarageUI.IsOpen && Input.GetMouseButton(2) && !TargetFixation)
             {
                 YawDeg += Input.GetAxis("Mouse X") * 3.0f;
                 PitchDeg = Mathf.Clamp(PitchDeg - Input.GetAxis("Mouse Y") * 2.4f, -65f, 65f);

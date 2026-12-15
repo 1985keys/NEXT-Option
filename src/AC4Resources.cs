@@ -33,6 +33,20 @@ namespace ArmoredCore4NO
         private float _paSparkCooldown;
         private Color _paColor = new Color(0.25f, 1f, 0.72f);
 
+        // Per-frame Nuclear Option blast/shockwave & multi-hitbox deduplication
+        private int _noBlastFrame = -1;
+        private float _noBlastPeakDmg;
+        private float _noBlastPeakShred;
+        private int _noPierceFrame = -1;
+        private PersistentID _noPierceLastDealer;
+        private int _noPierceSameDealerHits;
+        private float _rapidPierceWindowEnd;
+        private float _rapidPierceAccum;
+        private bool _voiceWarned50;
+        private bool _voiceWarned30;
+        private bool _voiceWarned10;
+        private bool _voiceWarnedPaWeak;
+
         public void Init(AC4Specs specs, Color? eyeColor = null)
         {
             maxAP = Mathf.Max(5000f, specs.totalAP);
@@ -47,6 +61,10 @@ namespace ArmoredCore4NO
             paAntiDiffuse = Mathf.Clamp01(specs.paAntiDiffuse / 900f);
             paBroken = false;
             paBreakCooldown = 0f;
+            _voiceWarned50 = false;
+            _voiceWarned30 = false;
+            _voiceWarned10 = false;
+            _voiceWarnedPaWeak = false;
             aaCooldown = 0f;
             flareCooldown = 0f;
             var lo = AC4SaveData.Current?.activeLoadout;
@@ -77,6 +95,7 @@ namespace ArmoredCore4NO
                 if (paBreakCooldown <= 0f)
                 {
                     paBroken = false;
+                    _voiceWarnedPaWeak = false;
                     currentPA = maxPA * 0.25f;
                 }
             }
@@ -118,15 +137,118 @@ namespace ArmoredCore4NO
                     paBreakCooldown = 4.2f;
                     AC4VfxBank.SpawnPaHitSpark(transform.position + Vector3.up * 5f, _paColor, Vector3.up, isPaBreak: true);
                     AC4SfxBank.PlayCue("se_fe", 10, transform.position, 0.85f);
+                    if (AC4Session.PlayerResources == this)
+                        AC4VoiceManager.Play("pa_down", 10f, highPriority: true);
+                }
+                else if (AC4Session.PlayerResources == this && !_voiceWarnedPaWeak && currentPA < maxPA * 0.28f)
+                {
+                    _voiceWarnedPaWeak = true;
+                    AC4VoiceManager.Play("pa_weak", 16f);
                 }
 
                 float hullDmg = rawDamage - absorbed;
                 currentAP = Mathf.Max(0f, currentAP - hullDmg);
+                CheckPlayerApVoiceAlerts();
                 return hullDmg;
             }
 
             currentAP = Mathf.Max(0f, currentAP - rawDamage);
+            CheckPlayerApVoiceAlerts();
             return rawDamage;
+        }
+
+        private void CheckPlayerApVoiceAlerts()
+        {
+            if (AC4Session.PlayerResources != this || maxAP <= 0f) return;
+            float frac = currentAP / maxAP;
+            if (!_voiceWarned10 && frac > 0f && frac <= 0.16f)
+            {
+                _voiceWarned10 = true;
+                _voiceWarned30 = true;
+                _voiceWarned50 = true;
+                AC4VoiceManager.Play("ap_10", 12f, highPriority: true);
+            }
+            else if (!_voiceWarned30 && frac <= 0.32f)
+            {
+                _voiceWarned30 = true;
+                _voiceWarned50 = true;
+                AC4VoiceManager.Play("ap_30", 14f, highPriority: true);
+            }
+            else if (!_voiceWarned50 && frac <= 0.52f)
+            {
+                _voiceWarned50 = true;
+                AC4VoiceManager.Play("ap_50", 18f);
+            }
+        }
+
+        /// <summary>
+        /// Applies damage originating from Nuclear Option weapons/blasts/shockwaves,
+        /// deduplicating multi-hitbox overlaps in the same frame so 12+ collider boxes
+        /// never multiply explosion or over-penetration damage, while preserving lethal nukes.
+        /// </summary>
+        public float ApplyNuclearOptionDamage(float rawDmg, float paShred, bool isBlastOrShockwave, PersistentID dealerId, bool isNuclear)
+        {
+            if (rawDmg <= 0f && paShred <= 0f) return 0f;
+
+            int frame = Time.frameCount;
+            if (!isNuclear)
+            {
+                float maxSingleDmg = Mathf.Max(1400f, maxAP * 0.085f);
+                float maxSingleShred = Mathf.Max(420f, maxPA * 0.24f);
+                rawDmg = Mathf.Min(rawDmg, maxSingleDmg);
+                paShred = Mathf.Min(paShred, maxSingleShred);
+
+                if (!isBlastOrShockwave)
+                {
+                    float now = Time.time;
+                    if (now > _rapidPierceWindowEnd)
+                    {
+                        _rapidPierceWindowEnd = now + 0.15f;
+                        _rapidPierceAccum = 0f;
+                    }
+                    float budget = Mathf.Max(320f, maxAP * 0.028f) - _rapidPierceAccum;
+                    if (budget <= 0.1f)
+                        return ApplyIncomingDamage(0f, Mathf.Min(paShred, 45f));
+                    rawDmg = Mathf.Min(rawDmg, budget);
+                    _rapidPierceAccum += rawDmg;
+                }
+            }
+
+            if (isBlastOrShockwave)
+            {
+                if (_noBlastFrame != frame)
+                {
+                    _noBlastFrame = frame;
+                    _noBlastPeakDmg = 0f;
+                    _noBlastPeakShred = 0f;
+                }
+                float deltaDmg = Mathf.Max(0f, rawDmg - _noBlastPeakDmg);
+                float deltaShred = Mathf.Max(0f, paShred - _noBlastPeakShred);
+                if (rawDmg > _noBlastPeakDmg) _noBlastPeakDmg = rawDmg;
+                if (paShred > _noBlastPeakShred) _noBlastPeakShred = paShred;
+                if (deltaDmg <= 0.01f && deltaShred <= 0.01f) return 0f;
+                return ApplyIncomingDamage(deltaDmg, deltaShred);
+            }
+
+            if (_noPierceFrame != frame)
+            {
+                _noPierceFrame = frame;
+                _noPierceLastDealer = dealerId;
+                _noPierceSameDealerHits = 1;
+            }
+            else if (dealerId == _noPierceLastDealer)
+            {
+                _noPierceSameDealerHits++;
+                // Prevent a single over-penetrating round from stacking across all 12 hitbox colliders in one trace
+                if (_noPierceSameDealerHits > 2) return 0f;
+            }
+            else
+            {
+                _noPierceLastDealer = dealerId;
+                _noPierceSameDealerHits = 1;
+            }
+
+            return ApplyIncomingDamage(rawDmg, paShred);
         }
 
         public bool TryTriggerPeriodicFlares()

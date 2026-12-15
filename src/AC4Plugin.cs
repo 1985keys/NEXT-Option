@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace ArmoredCore4NO
 {
-    [BepInPlugin("com.user.armoredcore4no", "Armored Core 4 NEXT NO", "0.2.0")]
+    [BepInPlugin("com.user.armoredcore4no", "Armored Core 4 NEXT NO", "0.3.0")]
     public class AC4Plugin : BaseUnityPlugin
     {
         public static AC4Plugin Instance { get; private set; }
@@ -29,6 +29,9 @@ namespace ArmoredCore4NO
             AC4Catalog.Load(AssetsDir);
             AC4AnimBank.LoadAll(AssetsDir);
             AC4SfxBank.Init(AssetsDir);
+            AC4VoiceManager.Init(AssetsDir);
+            AC4GruntCatalog.Load(AssetsDir);
+            AC4ArmsFortCatalog.Load(AssetsDir);
             AC4SaveData.Load(PluginDir);
 
             var harmony = new Harmony("com.user.armoredcore4no");
@@ -38,7 +41,7 @@ namespace ArmoredCore4NO
             AC4HUD.BindConfig(Config);
             EnsureHost();
 
-            Log.LogInfo($"Armored Core 4 NEXT Integration initialized (Assets={AssetsDir})! Controls: [Shift+7] Garage | [Shift+8] Deploy NEXT | [F5] Cycle HUD.");
+            Log.LogInfo($"Armored Core 4 NEXT Integration initialized (Assets={AssetsDir})! Controls: [Shift+7] Garage | [Shift+8] Deploy NEXT | [Shift+9] AF Cheat Menu | [F5] Cycle HUD.");
         }
 
         private static string ResolveAssetsDir(string pluginDir)
@@ -58,7 +61,7 @@ namespace ArmoredCore4NO
 
         private void Update()
         {
-            if (_hostObj == null || _hostObj.GetComponent<AC4HUD>() == null || _hostObj.GetComponent<AC4GarageUI>() == null)
+            if (_hostObj == null || _hostObj.GetComponent<AC4HUD>() == null || _hostObj.GetComponent<AC4GarageUI>() == null || _hostObj.GetComponent<AC4AfCheatWindow>() == null)
             {
                 Log?.LogWarning("AC4_RuntimeHost was cleaned up; recreating persistent host.");
                 if (_hostObj != null) Destroy(_hostObj);
@@ -76,6 +79,7 @@ namespace ArmoredCore4NO
             _hostObj.AddComponent<AC4Runner>();
             _hostObj.AddComponent<AC4HUD>();
             _hostObj.AddComponent<AC4GarageUI>();
+            _hostObj.AddComponent<AC4AfCheatWindow>();
         }
 
         public static Coroutine StartManagedCoroutine(IEnumerator routine)
@@ -116,6 +120,9 @@ namespace ArmoredCore4NO
     {
         private static void Postfix(Unit __instance)
         {
+            if (__instance == AC4Session.PlayerUnit)
+                AC4ArmsFortManager.NotifyPlayerDeathOrEject();
+
             if (AC4Session.IsPiloting && __instance != null && !AC4Session.IsSelfOrAlly(__instance))
             {
                 int reward = __instance.definition != null
@@ -125,16 +132,6 @@ namespace ArmoredCore4NO
                 AC4SaveData.MarkDirty();
                 AC4TargetingPatches.NotifyAcesHighKill(__instance, AC4Session.PlayerFaction);
             }
-        }
-    }
-
-    [HarmonyPatch(typeof(Unit), "get_NetworkHQ")]
-    internal static class Patch_Unit_NetworkHQ
-    {
-        private static void Postfix(Unit __instance, ref FactionHQ __result)
-        {
-            if (__result == null && __instance is AC4NextUnit nextU && nextU.RecordedHQ != null)
-                __result = nextU.RecordedHQ;
         }
     }
 }

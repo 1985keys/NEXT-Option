@@ -284,7 +284,8 @@ namespace ArmoredCore4NO
         Easy = 0,
         Normal = 1,
         Hard = 2,
-        Raven = 3
+        Raven = 3,
+        HeIsHim = 4
     }
 
     public class AC4Specs
@@ -370,5 +371,49 @@ namespace ArmoredCore4NO
         public List<AC4BoneDef> bones = new List<AC4BoneDef>();
         public List<AC4MeshSub> submeshes = new List<AC4MeshSub>();
         public List<AC4DummyDef> dummies = new List<AC4DummyDef>();
+    }
+
+    // =========================================================================
+    // ARMS FORTS (AC: FOR ANSWER BOSS SYSTEMS)
+    // =========================================================================
+    public enum AC4ArmsFortKind
+    {
+        SpiritOfMotherwill = 0,
+        Answerer = 1,
+        Stigro = 2,
+        Cabracan = 3,
+        LandCrab = 4,
+        SolDiosOrbit = 5,
+        GreatWall = 6,
+        Eclipse = 7,
+        Jet = 8,
+        GigaBase = 9
+    }
+
+    public enum AC4AfFactionRole
+    {
+        Boscali = 0,
+        Primeva = 1,
+        NeutralEvil = 2
+    }
+
+    [Serializable]
+    public class AC4AfApGroupDef
+    {
+        public int groupId;
+        public float apRate;
+        public List<string> objs = new List<string>();
+    }
+
+    [Serializable]
+    public class AC4AfModelCatalogEntry
+    {
+        public List<string> bones = new List<string>();
+        public float[] bbox;
+        public float[] bmin;
+        public float[] bmax;
+        public int submeshCount;
+        public int tris;
+        public List<AC4AfApGroupDef> apGroups = new List<AC4AfApGroupDef>();
     }
 }

@@ -15,7 +15,9 @@ namespace ArmoredCore4NO
         }
 
         private static ConfigEntry<KeyboardShortcut> _cfgCycleKey;
+        private static ConfigEntry<KeyboardShortcut> _cfgCycleLockKey;
         private static ConfigEntry<string> _cfgColorScheme;
+        private static float _cycleLockHoldSec;
         private static ConfigEntry<bool> _cfgScanlines;
         private static ConfigEntry<bool> _cfgShowControls;
         private static ConfigEntry<bool> _cfgShowRadar;
@@ -63,6 +65,8 @@ namespace ArmoredCore4NO
             if (config == null || _cfgCycleKey != null) return;
             _cfgCycleKey = config.Bind("HUD", "Cycle HUD key", new KeyboardShortcut(KeyCode.F5),
                 "Cycles HUD mode: AC4 HUD Plus -> Classic HUD -> Hidden.");
+            _cfgCycleLockKey = config.Bind("FCS", "Cycle Lock Key", new KeyboardShortcut(KeyCode.Y),
+                "Cycles locked hostile target (Shift+Key cycles Arms Fort subparts; hold >= 0.48s resets to auto lock).");
             _cfgColorScheme = config.Bind("HUD", "Colour scheme", "Cyan",
                 new ConfigDescription("Primary colour scheme for AC4 HUD Plus.",
                     new AcceptableValueList<string>("Cyan", "Green", "Amber", "White", "Red")));
@@ -144,6 +148,40 @@ namespace ArmoredCore4NO
             bool lowAp = pilotingLive && res.currentAP > 0f && res.currentAP < res.maxAP * 0.25f;
             AC4SfxBank.SetLoop(gameObject, "hud_low_ap", "se_fe", 4, lowAp, targetVolume: 0.26f, pitch: 1.0f, fadeSpeed: 10f, is2D: true);
 
+            if (pilotingLive && !AC4BossIntro.IsActive && _cfgCycleLockKey != null)
+            {
+                var fcs = AC4Session.PlayerFCS;
+                if (fcs != null)
+                {
+                    bool shiftHeld = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+                    KeyCode lockKey = _cfgCycleLockKey.Value.MainKey;
+                    bool pressed = _cfgCycleLockKey.Value.IsDown() ||
+                        (shiftHeld && lockKey != KeyCode.None && Input.GetKeyDown(lockKey));
+                    if (pressed)
+                    {
+                        _cycleLockHoldSec = 0f;
+                        fcs.CycleLock();
+                    }
+                    else if (lockKey != KeyCode.None && Input.GetKey(lockKey) && _cycleLockHoldSec >= 0f)
+                    {
+                        _cycleLockHoldSec += Time.unscaledDeltaTime;
+                        if (_cycleLockHoldSec >= 0.48f)
+                        {
+                            fcs.ResetManualLock();
+                            _cycleLockHoldSec = -1f;
+                        }
+                    }
+                    else if (lockKey == KeyCode.None || !Input.GetKey(lockKey))
+                    {
+                        _cycleLockHoldSec = 0f;
+                    }
+                }
+            }
+            else
+            {
+                _cycleLockHoldSec = 0f;
+            }
+
             if (pilotingLive)
                 AC4HudPlus.Tick(Time.unscaledDeltaTime);
             else
@@ -157,6 +195,7 @@ namespace ArmoredCore4NO
                 GUI.depth = -50;
                 GUI.color = Color.white;
                 EnsureStyles();
+                AC4BossIntro.DrawBannerGUI();
 
                 // Subtle unobtrusive corner prompt when not piloting / not in garage
                 if (!AC4Session.IsPiloting && !AC4GarageUI.IsOpen)
@@ -291,7 +330,10 @@ namespace ArmoredCore4NO
             if (fcs != null && cam != null)
             {
                 if (fcs.primaryTarget != null)
-                    GUI.Label(new Rect(cx - 100, cy + boxH * 0.5f + 8, 220, 24), $"LOCK [{fcs.primaryTarget.name}]  {fcs.primaryDist:F0}m", _txtAmber);
+                {
+                    string subLabel = fcs.PrimarySubPart != null ? $" :: {fcs.PrimarySubPart.DisplayName}" : "";
+                    GUI.Label(new Rect(cx - 140, cy + boxH * 0.5f + 8, 340, 24), $"LOCK [{fcs.primaryTarget.name}{subLabel}]  {fcs.primaryDist:F0}m  [Y]", _txtAmber);
+                }
 
                 foreach (var u in fcs.lockedTargets)
                 {
@@ -318,9 +360,9 @@ namespace ArmoredCore4NO
 
             // Bottom-Left: Controls reminder
             GUI.color = new Color(0f, 0.05f, 0.04f, 0.65f);
-            GUI.DrawTexture(new Rect(22, sh - 34, 880, 22), _whiteTex);
+            GUI.DrawTexture(new Rect(22, sh - 34, 980, 22), _whiteTex);
             GUI.color = Color.white;
-            DrawShadowLabel(28, sh - 32, 960, 22, "WASD Move | Space Ascend | Shift QB | G Boost | B OveredBoost | X AssaultArmor | V Flares (C Auto) | K Unstuck | Shift+7 Garage | Shift+8 Exit", _txtSmall);
+            DrawShadowLabel(28, sh - 32, 1060, 22, "WASD Move | Space Ascend | Shift QB | G Boost | B OveredBoost | X AssaultArmor | Y Cycle Lock | V Flares (C Auto) | K Unstuck | Shift+7 Garage | Shift+8 Exit", _txtSmall);
             }
             catch (Exception ex)
             {

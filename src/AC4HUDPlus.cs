@@ -38,7 +38,15 @@ namespace ArmoredCore4NO
         private static string _cachedRawName;
         private static string _cachedUpperName = "NEXT";
 
-        private static readonly List<Unit> _units = new List<Unit>(128);
+        private struct RadarUnitEntry
+        {
+            public Unit unit;
+            public bool hostile;
+            public bool isAircraft;
+        }
+
+        private static readonly List<RadarUnitEntry> _units = new List<RadarUnitEntry>(128);
+        private static readonly List<Unit> _radarScanScratch = new List<Unit>(128);
         private static readonly List<string> _log = new List<string>(8);
 
         private static float _lastS = -1f;
@@ -107,17 +115,48 @@ namespace ArmoredCore4NO
             {
                 _unitScan = 0.5f;
                 _units.Clear();
-                if (UnitRegistry.allUnits != null)
+                var playerUnit = AC4Session.PlayerUnit;
+                List<Unit> pool = UnitRegistry.allUnits;
+                if (NetworkSceneSingleton<LevelInfo>.i != null && playerUnit != null)
                 {
-                    var playerUnit = AC4Session.PlayerUnit;
-                    foreach (Unit u in UnitRegistry.allUnits)
+                    BattlefieldGrid.GetUnitsInRangeNonAlloc(playerUnit.GlobalPosition(), 22000f, _radarScanScratch);
+                    pool = _radarScanScratch;
+                }
+                if (pool != null)
+                {
+                    for (int i = 0; i < pool.Count; i++)
                     {
-                        if (u != null && u.gameObject.activeInHierarchy && !u.disabled && !u.Networkdisabled &&
+                        Unit u = pool[i];
+                        if (u != null && !(u is Missile) && !(u is PilotDismounted) && u.gameObject.activeInHierarchy && !u.disabled && !u.Networkdisabled &&
                             u.unitState != Unit.UnitState.Destroyed && u != playerUnit)
                         {
-                            _units.Add(u);
+                            bool isHostile = AC4Session.IsTargetableHostile(u);
+                            bool isAlly = !isHostile && AC4Session.IsSelfOrAlly(u);
+                            if (isHostile || isAlly)
+                            {
+                                _units.Add(new RadarUnitEntry
+                                {
+                                    unit = u,
+                                    hostile = isHostile,
+                                    isAircraft = u is Aircraft
+                                });
+                            }
                         }
                     }
+                    if (pool == _radarScanScratch) _radarScanScratch.Clear();
+                }
+                for (int i = 0; i < AC4ArmsFortUnit.ActiveAFs.Count; i++)
+                {
+                    var af = AC4ArmsFortUnit.ActiveAFs[i];
+                    if (af == null || !af.gameObject.activeInHierarchy || af.disabled || af.Networkdisabled || af.unitState == Unit.UnitState.Destroyed)
+                        continue;
+                    bool dup = false;
+                    for (int k = 0; k < _units.Count; k++) { if (_units[k].unit == af) { dup = true; break; } }
+                    if (dup) continue;
+                    bool isHostile = AC4Session.IsTargetableHostile(af);
+                    bool isAlly = !isHostile && AC4Session.IsSelfOrAlly(af);
+                    if (isHostile || isAlly)
+                        _units.Add(new RadarUnitEntry { unit = af, hostile = isHostile, isAircraft = af.Def != null && af.Def.CruiseAlt > 10f });
                 }
             }
         }
@@ -285,12 +324,13 @@ namespace ArmoredCore4NO
                     var lockedTargets = fcs.lockedTargets;
                     for (int i = 0; i < _units.Count; i++)
                     {
-                        Unit unit = _units[i];
-                        if (unit == null || AC4Session.IsSelfOrAlly(unit)) continue;
+                        var entry = _units[i];
+                        Unit unit = entry.unit;
+                        if (unit == null || !entry.hostile) continue;
                         if (lockedTargets != null && lockedTargets.Contains(unit)) continue;
                         Vector3 delta = unit.transform.position - main.transform.position;
                         if (delta.sqrMagnitude > 81000000f) continue; // > 9 km
-                        if (Project(main, unit.transform.position, out Vector2 sp))
+                        if (Project(main, AC4FCS.GetTargetAimPoint(unit), out Vector2 sp))
                             AC4HudDraw.Diamond(sp.x, sp.y, 7f, 1.5f, A(Danger, 0.75f));
                     }
 
@@ -300,7 +340,7 @@ namespace ArmoredCore4NO
                         {
                             Unit locked = lockedTargets[i];
                             if (locked == null) continue;
-                            if (!Project(main, locked.transform.position, out Vector2 sp)) continue;
+                            if (!Project(main, AC4FCS.GetTargetAimPoint(locked), out Vector2 sp)) continue;
                             bool isPrimary = locked == fcs.primaryTarget;
                             float size = isPrimary ? 46f : 34f;
                             AC4HudDraw.Brackets(sp.x - size * 0.5f, sp.y - size * 0.5f, size, size, 10f, 2f, isPrimary ? Danger : Warn);
@@ -425,7 +465,7 @@ namespace ArmoredCore4NO
             {
                 int lockCount = fcs.lockedTargets?.Count ?? 0;
                 int lockMax = specs?.lockMax ?? 0;
-                AC4HudDraw.Text($"LOCK {lockCount}/{Mathf.Max(lockMax, 1)}", cx - 150f, cy + 112f, 14, A(mainCol, 0.85f), TextAnchor.UpperLeft, bold: true);
+                AC4HudDraw.Text($"LOCK {lockCount}/{Mathf.Max(lockMax, 1)} [Y]", cx - 150f, cy + 112f, 14, A(mainCol, 0.85f), TextAnchor.UpperLeft, bold: true);
 
                 Unit primary = fcs.primaryTarget;
                 if (primary != null)
@@ -439,8 +479,19 @@ namespace ArmoredCore4NO
                     AC4HudDraw.Text(targetName?.ToUpperInvariant() ?? "UNKNOWN", tx, 100f, 26, Danger, TextAnchor.UpperRight, bold: true);
                     AC4HudDraw.Text($"DIST {fcs.primaryDist:0} m   {(prog >= 1f ? "LOCKED" : $"LOCKING {prog * 100f:0}%")}",
                         tx, 134f, 15, prog >= 1f ? Danger : Warn, TextAnchor.UpperRight, bold: true);
+                    if (primary is AC4ArmsFortUnit afTgt)
+                    {
+                        int aliveParts = 0;
+                        for (int k = 0; k < afTgt.SubParts.Count; k++)
+                            if (afTgt.SubParts[k] != null && !afTgt.SubParts[k].Destroyed) aliveParts++;
+                        float corePct = (afTgt.CoreAP / Mathf.Max(1f, afTgt.MaxCoreAP)) * 100f;
+                        string focusPart = fcs.PrimarySubPart != null && !fcs.PrimarySubPart.Destroyed
+                            ? fcs.PrimarySubPart.DisplayName
+                            : (afTgt.Def != null && afTgt.Def.GreatWallNextNukeOnly ? "ATTACK REACTOR CAR" : $"{aliveParts}/{afTgt.SubParts.Count} PARTS");
+                        AC4HudDraw.Text($"CORE {corePct:0}%  //  {focusPart}", tx, 156f, 13, Warn, TextAnchor.UpperRight, bold: true);
+                    }
 
-                    if (main != null && Project(main, primary.transform.position, out Vector2 sp))
+                    if (main != null && Project(main, AC4FCS.GetTargetAimPoint(primary), out Vector2 sp))
                         AC4HudDraw.Text(prog >= 1f ? "LOCK" : "", sp.x, sp.y + 30f, 14, A(Danger, Blink(5f)), TextAnchor.UpperCenter, bold: true);
 
                     if (prog >= 0.4f && main != null)
@@ -461,6 +512,9 @@ namespace ArmoredCore4NO
                 }
             }
 
+            if (AC4Camera.TargetFixation)
+                AC4HudDraw.Text("TARGET FIXATION [T/MMB]", cx, cy + 128f, 15, A(Warn, 0.95f), TextAnchor.UpperCenter, bold: true);
+
             if (AC4Session.PlayerUnit != null && AC4Session.PlayerUnit.HasIncomingMissileAlert)
                 AC4HudDraw.Text("MISSILE INBOUND  [V: FLARES]", cx, cy + 184f, 16, A(Danger, Blink(7f)), TextAnchor.UpperCenter, bold: true);
 
@@ -468,6 +522,14 @@ namespace ArmoredCore4NO
                 ? $"FLARE {(res.autoFlareEnabled ? "AUTO" : "RDY")} [V]"
                 : $"FLARE {res.flareCooldown:F1}s";
             AC4HudDraw.Text(flrStr, cx + 292f, cy + 261f, 13, res.flareCooldown <= 0f ? mainCol : Warn, TextAnchor.MiddleLeft, bold: true);
+
+            if (wep != null && wep.HasEmpShoulder)
+            {
+                string empStr = wep.EmpHackCooldown <= 0f
+                    ? $"EMP HACK {(AC4Weapons.EmpAutoInterceptEnabled ? "ARMED" : "RDY")} [H/R]"
+                    : $"EMP {wep.EmpHackCooldown:F1}s";
+                AC4HudDraw.Text(empStr, cx - 292f, cy + 261f, 13, wep.EmpHackCooldown <= 0f ? new Color(0.35f, 0.92f, 1f, mainCol.a) : Warn, TextAnchor.MiddleRight, bold: true);
+            }
 
             if (wep != null)
             {
@@ -486,7 +548,8 @@ namespace ArmoredCore4NO
                 int hostileCount = 0;
                 for (int i = 0; i < _units.Count; i++)
                 {
-                    if (_units[i] != null && !AC4Session.IsSelfOrAlly(_units[i]))
+                    var e = _units[i];
+                    if (e.unit != null && e.hostile)
                         hostileCount++;
                 }
                 AC4HudDraw.Text($"HOSTILE {hostileCount}", 150f, h - 175f + 138f, 14, hostileCount > 0 ? Danger : A(mainCol, 0.8f), TextAnchor.UpperCenter, bold: true);
@@ -522,8 +585,12 @@ namespace ArmoredCore4NO
             if (!string.IsNullOrEmpty(toast))
                 AC4HudDraw.Text(toast, cx, h - 150f, 20, Warn, TextAnchor.MiddleCenter, bold: true);
 
+            string radioSub = AC4VoiceManager.CurrentSubtitle;
+            if (!string.IsNullOrEmpty(radioSub))
+                AC4HudDraw.Text(radioSub, cx, h - 102f, 17, mainCol, TextAnchor.MiddleCenter, bold: true);
+
             if (o.Controls)
-                AC4HudDraw.Text("WASD MOVE   SPACE ASCEND   SHIFT Q.BOOST   G BOOST   B OVERED BOOST   X AA   V FLARES (C AUTO)   K UNSTUCK   SHIFT+7 GARAGE   F5 HUD", cx, h - 40f, 13, dimCol, TextAnchor.MiddleCenter);
+                AC4HudDraw.Text("WASD MOVE   SPACE ASCEND   SHIFT QB   G BOOST   B OB   Y CYCLE LOCK   T/MMB FIXATION   X AA   V FLARES (C AUTO)   H/R EMP   SHIFT+7 GARAGE   SHIFT+9 AF CHEATS   F5 HUD", cx, h - 40f, 12, dimCol, TextAnchor.MiddleCenter);
         }
 
         private static void Tape(float x, float cy, float value, float step, Color M, Color dim, bool left)
@@ -629,7 +696,8 @@ namespace ArmoredCore4NO
 
             for (int i = 0; i < _units.Count; i++)
             {
-                Unit u = _units[i];
+                var entry = _units[i];
+                Unit u = entry.unit;
                 if (u == null) continue;
                 Vector3 d = u.transform.position - origin.position;
                 float distXZ = Mathf.Sqrt(d.x * d.x + d.z * d.z);
@@ -640,8 +708,8 @@ namespace ArmoredCore4NO
                 float bx = cx + (rx / range) * r;
                 float by = cy - (rz / range) * r;
 
-                Color col = AC4Session.IsSelfOrAlly(u) ? A(new Color(0.4f, 0.8f, 1f), 0.9f) : Danger;
-                if (u is Aircraft)
+                Color col = entry.hostile ? Danger : A(new Color(0.4f, 0.8f, 1f), 0.9f);
+                if (entry.isAircraft)
                     AC4HudDraw.Tri(new Vector2(bx, by - 5f), new Vector2(bx - 4f, by + 4f), new Vector2(bx + 4f, by + 4f), col);
                 else
                     AC4HudDraw.Rect(bx - 2.5f, by - 2.5f, 5f, 5f, A(col, 0.8f));
@@ -651,6 +719,7 @@ namespace ArmoredCore4NO
         private static string CurrentWarning(AC4Resources res, AC4Specs specs, float apFrac, float enFrac)
         {
             if (apFrac < 0.2f) return "WARNING  AP CRITICAL";
+            if (AC4ArmsFortManager.WanderingBannerTimer > 0f) return "WANDERING  //  ARMS FORT DETECTED";
             if (res.paBroken) return "PRIMAL ARMOR DEPLETED";
             if (enFrac < 0.1f) return "ENERGY LOW";
             if (specs != null && specs.overweight) return "OVERWEIGHT";

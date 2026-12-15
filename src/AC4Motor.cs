@@ -82,7 +82,7 @@ namespace ArmoredCore4NO
             bool autoFlareToggle = false;
             bool toggleBoost = false;
 
-            if (playerControlled && !AC4GarageUI.IsOpen)
+            if (playerControlled && !AC4GarageUI.IsOpen && !AC4BossIntro.IsActive)
             {
                 if (Input.GetKey(KeyCode.W)) fwd += 1f;
                 if (Input.GetKey(KeyCode.S)) fwd -= 1f;
@@ -103,7 +103,7 @@ namespace ArmoredCore4NO
                 _res.autoFlareEnabled = !_res.autoFlareEnabled;
                 AC4Session.SetToast($"AUTO-FLARES: {(_res.autoFlareEnabled ? "ON [V: Manual]" : "OFF [V: Manual]")}", 2.0f);
             }
-            if (playerControlled && !AC4GarageUI.IsOpen)
+            if (playerControlled && !AC4GarageUI.IsOpen && !AC4BossIntro.IsActive)
             {
                 bool autoNeed = _res.autoFlareEnabled && AC4Session.PlayerUnit != null && AC4Session.PlayerUnit.HasIncomingMissileAlert;
                 if ((flareTrigger || autoNeed) && _res.TryTriggerPeriodicFlares())
@@ -152,6 +152,7 @@ namespace ArmoredCore4NO
                     _anim?.OpenPart("core", 1.2f);
                     _anim?.OpenPart("overedbooster", 1.2f);
                     AC4SfxBank.PlayCue("se_booster", 1, transform.position, 0.9f);
+                    if (playerControlled) AC4VoiceManager.Play("overed_boost", 32f);
                 }
             }
 
@@ -161,6 +162,7 @@ namespace ArmoredCore4NO
                 isOveredBoosting = false;
                 AC4VfxBank.SpawnAssaultArmorBlast(transform.position + Vector3.up * 5f, AC4SaveData.Current.activeLoadout.colors.EyeColor, 115f);
                 AC4SfxBank.PlayCue("se_bombs", 5, transform.position, 1.0f);
+                if (playerControlled) AC4VoiceManager.Play("assault_armor", 20f);
                 ApplyAssaultArmorDamage(aaPower, 115f);
             }
 
@@ -308,6 +310,10 @@ namespace ArmoredCore4NO
             {
                 if (isGrounded && velocity.y < 0f) velocity.y = 0f;
             }
+            else if (AC4BossIntro.IsActive && playerControlled)
+            {
+                velocity.y = Mathf.MoveTowards(velocity.y, 0f, dt * 35f);
+            }
             else if (isGrounded)
             {
                 velocity.y = 0f;
@@ -320,7 +326,7 @@ namespace ArmoredCore4NO
             // Apply motion with 3D building/wall sweep + depenetration, then conform to ground/roof surface
             Vector3 sweptPos = MoveAndCollide(transform.position, ref velocity, dt);
             float probeTop = Mathf.Max(prevY, sweptPos.y) + (isGrounded ? 2.2f : 1.6f);
-            float surfaceY = FindSurfaceY(new Vector3(sweptPos.x, probeTop - 1.6f, sweptPos.z), 1.6f);
+            float surfaceY = FindSurfaceY(new Vector3(sweptPos.x, probeTop - 1.6f, sweptPos.z), 1.6f, out Collider surfaceCol);
             if (isGrounded && !(isOveredBoosting && obChargeTimer <= 0f && velocity.y > 2f))
             {
                 if (surfaceY < sweptPos.y - 2.6f)
@@ -332,7 +338,14 @@ namespace ArmoredCore4NO
                 }
                 else
                 {
-                    transform.position = new Vector3(sweptPos.x, surfaceY, sweptPos.z);
+                    Vector3 carry = Vector3.zero;
+                    if (surfaceCol != null)
+                    {
+                        var afSurf = surfaceCol.GetComponentInParent<AC4ArmsFortUnit>();
+                        if (afSurf != null)
+                            carry = new Vector3(afSurf.CurrentVelocity.x, 0f, afSurf.CurrentVelocity.z) * dt;
+                    }
+                    transform.position = new Vector3(sweptPos.x + carry.x, surfaceY, sweptPos.z + carry.z);
                     velocity.y = 0f;
                 }
             }
@@ -424,11 +437,13 @@ namespace ArmoredCore4NO
 
         private void ApplyAssaultArmorDamage(float power, float radius)
         {
-            if (UnitRegistry.allUnits == null) return;
             Vector3 center = transform.position + Vector3.up * 5f;
             PersistentID dealerId = AC4Session.PlayerUnitId;
             _aaUnits.Clear();
-            _aaUnits.AddRange(UnitRegistry.allUnits);
+            if (NetworkSceneSingleton<LevelInfo>.i != null)
+                BattlefieldGrid.GetUnitsInRangeNonAlloc(center.ToGlobalPosition(), radius + 20f, _aaUnits);
+            else if (UnitRegistry.allUnits != null)
+                _aaUnits.AddRange(UnitRegistry.allUnits);
             for (int i = 0; i < _aaUnits.Count; i++)
             {
                 var u = _aaUnits[i];
@@ -442,6 +457,7 @@ namespace ArmoredCore4NO
                     center, 180f * falloff, aaDmg);
             }
             _aaUnits.Clear();
+            AC4Weapons.ApplyExplosionToAfSubParts(center, radius, 0f, Mathf.Clamp(power * 0.06f, 140f, 480f), 120f, 180f, dealerId, null);
         }
 
         public void Unstuck()
@@ -481,17 +497,24 @@ namespace ArmoredCore4NO
         }
 
         private float FindSurfaceY(Vector3 pos, float stepUpHeight = 2.0f)
+            => FindSurfaceY(pos, stepUpHeight, out _);
+
+        private float FindSurfaceY(Vector3 pos, float stepUpHeight, out Collider surfaceCol)
         {
             Vector3 rayOrigin = pos + Vector3.up * stepUpHeight;
             int hitCount = Physics.RaycastNonAlloc(rayOrigin, Vector3.down, _rayHits, 2500f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
             float surfaceY = Datum.LocalSeaY;
+            surfaceCol = null;
             for (int i = 0; i < hitCount; i++)
             {
                 var h = _rayHits[i];
                 if (h.collider != null && !h.collider.transform.IsChildOf(transform))
                 {
                     if (h.point.y > surfaceY)
+                    {
                         surfaceY = h.point.y;
+                        surfaceCol = h.collider;
+                    }
                 }
             }
             return surfaceY;

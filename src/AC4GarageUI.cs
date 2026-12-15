@@ -54,6 +54,16 @@ namespace ArmoredCore4NO
         };
 
         private int _selStabIdx;
+        private int _paintSlotIdx;
+        private float _paintH, _paintS, _paintV;
+        private int _paintCachedSlot = -1;
+        private string _paintCachedHex;
+        private float _svTexHue = -1f;
+        private Texture2D _svPickerTex;
+        private Texture2D _hueBarTex;
+        private Texture2D _swatchWhiteTex;
+        private string _copiedColorHex = "#3D444C";
+        private string _hexInputBuf = "#3D444C";
         private static EventSystem _pausedEventSystem;
 
         private static void SetMenuEventSystemEnabled(bool enabled)
@@ -207,18 +217,20 @@ namespace ArmoredCore4NO
                 GUILayout.Space(12);
                 GUILayout.Label("ENEMY AI:", GUILayout.Width(66));
                 AC4Difficulty curDiff = AC4SaveData.Current.difficulty;
-                AC4Difficulty[] diffs = { AC4Difficulty.Easy, AC4Difficulty.Normal, AC4Difficulty.Hard, AC4Difficulty.Raven };
+                AC4Difficulty[] diffs = { AC4Difficulty.Easy, AC4Difficulty.Normal, AC4Difficulty.Hard, AC4Difficulty.Raven, AC4Difficulty.HeIsHim };
                 for (int d = 0; d < diffs.Length; d++)
                 {
                     var diff = diffs[d];
                     bool sel = curDiff == diff;
                     GUI.backgroundColor = sel
-                        ? (diff == AC4Difficulty.Raven ? new Color(1f, 0.35f, 0.3f)
+                        ? (diff == AC4Difficulty.HeIsHim ? new Color(1f, 0.16f, 0.42f)
+                         : diff == AC4Difficulty.Raven ? new Color(1f, 0.35f, 0.3f)
                          : diff == AC4Difficulty.Hard ? new Color(1f, 0.72f, 0.25f)
                          : diff == AC4Difficulty.Normal ? new Color(0.3f, 0.88f, 0.62f)
                          : new Color(0.38f, 0.82f, 1f))
                         : Color.white;
-                    if (GUILayout.Button(diff.ToString().ToUpperInvariant(), GUILayout.Width(64), GUILayout.Height(22)))
+                    string dLbl = diff == AC4Difficulty.HeIsHim ? "HE IS HIM" : diff.ToString().ToUpperInvariant();
+                    if (GUILayout.Button(dLbl, GUILayout.Width(diff == AC4Difficulty.HeIsHim ? 76 : 56), GUILayout.Height(22)))
                     {
                         AC4SaveData.Current.difficulty = diff;
                         AC4SaveData.Save();
@@ -229,7 +241,7 @@ namespace ArmoredCore4NO
 
                 GUILayout.Space(6);
                 int pCnt = AC4Catalog.Data?.presets?.Count ?? 74;
-                string[] tabs = { "ASSEMBLY", $"SCHEMATICS ({pCnt})", "PAINT & CAMO", "FRS TUNING", "STABILIZERS" };
+                string[] tabs = { "ASSEMBLY", $"SCHEMATICS ({pCnt})", "PAINT & CAMO", "FRS TUNING", "STABILIZERS", "ARMS FORTS" };
                 _tabIdx = GUILayout.Toolbar(_tabIdx, tabs, GUILayout.Height(28));
                 GUILayout.Space(6);
 
@@ -239,7 +251,8 @@ namespace ArmoredCore4NO
                 else if (_tabIdx == 1) DrawSchematicsTab();
                 else if (_tabIdx == 2) DrawPaintTab();
                 else if (_tabIdx == 3) DrawTuningTab();
-                else DrawStabilizersTab();
+                else if (_tabIdx == 4) DrawStabilizersTab();
+                else DrawArmsFortsTab();
 
                 GUILayout.Space(6);
                 DrawFooterSpecs(specs);
@@ -385,22 +398,102 @@ namespace ArmoredCore4NO
             GUILayout.EndScrollView();
         }
 
+        private static readonly string[] _paintChannelLabels =
+        {
+            "MAIN ARMOR", "SUB / AID", "SUPPORT", "OPTIONAL", "JOINT / FRAME", "EYE & KOJIMA"
+        };
+
+        private static readonly (string name, string hex)[] _quickSwatches =
+        {
+            ("ANATOLIA GREY", "#525A63"), ("WHITE GLINT", "#E6EAEE"), ("AALIYAH DARK", "#1E2228"),
+            ("SUPPLICE RED",  "#8F2224"), ("COBALT LYNX", "#2A5896"), ("DESERT SAND",  "#B69A6B"),
+            ("OLIVE MIL",     "#4B573A"), ("ROYAL GOLD",  "#D4A338"), ("KOJIMA MINT",  "#36FFAA"),
+            ("CYBER CYAN",    "#32D8FF"), ("CRIMSON EYE", "#FF2A3C"), ("OBSIDIAN",     "#111317")
+        };
+
+        private string GetPaintChannelHex(AC4ColorConfig cols, int idx) => idx switch
+        {
+            0 => cols.baseHex,
+            1 => cols.aidHex,
+            2 => cols.supportHex,
+            3 => cols.optionalHex,
+            4 => cols.jointHex,
+            _ => cols.eyeHex
+        };
+
+        private void SetPaintChannelHex(AC4ColorConfig cols, int idx, string hex)
+        {
+            switch (idx)
+            {
+                case 0: cols.baseHex = hex; break;
+                case 1: cols.aidHex = hex; break;
+                case 2: cols.supportHex = hex; break;
+                case 3: cols.optionalHex = hex; break;
+                case 4: cols.jointHex = hex; break;
+                default: cols.eyeHex = hex; break;
+            }
+        }
+
+        private void EnsurePaintTextures(float h)
+        {
+            if (_swatchWhiteTex == null)
+            {
+                _swatchWhiteTex = new Texture2D(2, 2, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave };
+                _swatchWhiteTex.SetPixels(new[] { Color.white, Color.white, Color.white, Color.white });
+                _swatchWhiteTex.Apply();
+            }
+            if (_hueBarTex == null)
+            {
+                const int hw = 24, hh = 148;
+                _hueBarTex = new Texture2D(hw, hh, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp };
+                var cols = new Color[hw * hh];
+                for (int y = 0; y < hh; y++)
+                {
+                    Color hc = Color.HSVToRGB((float)y / (hh - 1), 1f, 1f);
+                    for (int x = 0; x < hw; x++) cols[y * hw + x] = hc;
+                }
+                _hueBarTex.SetPixels(cols);
+                _hueBarTex.Apply();
+            }
+            if (_svPickerTex == null || Mathf.Abs(_svTexHue - h) > 0.004f)
+            {
+                const int sz = 148;
+                if (_svPickerTex == null)
+                    _svPickerTex = new Texture2D(sz, sz, TextureFormat.RGBA32, false) { hideFlags = HideFlags.DontSave, wrapMode = TextureWrapMode.Clamp };
+                _svTexHue = h;
+                var cols = new Color[sz * sz];
+                for (int y = 0; y < sz; y++)
+                {
+                    float v = (float)y / (sz - 1);
+                    for (int x = 0; x < sz; x++)
+                    {
+                        float s = (float)x / (sz - 1);
+                        cols[y * sz + x] = Color.HSVToRGB(h, s, v);
+                    }
+                }
+                _svPickerTex.SetPixels(cols);
+                _svPickerTex.Apply();
+            }
+        }
+
         private void DrawPaintTab()
         {
             var cols = AC4SaveData.Current.activeLoadout.colors;
+
             GUILayout.Label("<b>OFFICIAL AC4 COLOR SCHEMES:</b>");
-            _presetScroll = GUILayout.BeginScrollView(_presetScroll, GUILayout.Height(180));
+            _presetScroll = GUILayout.BeginScrollView(_presetScroll, GUILayout.Height(112));
             if (AC4Catalog.Data?.palettes != null)
             {
                 GUILayout.BeginHorizontal();
                 int cnt = 0;
                 foreach (var pal in AC4Catalog.Data.palettes)
                 {
-                    if (GUILayout.Button($"COLOR {pal.id}", GUILayout.Width(92), GUILayout.Height(26)))
+                    if (GUILayout.Button($"SCHEME {pal.id}", GUILayout.Width(96), GUILayout.Height(24)))
                     {
                         cols.baseHex = pal.@base; cols.aidHex = pal.aid;
                         cols.supportHex = pal.support; cols.optionalHex = pal.optional;
                         cols.jointHex = pal.joint; cols.eyeHex = pal.eye;
+                        _paintCachedSlot = -1;
                         AC4SaveData.Save();
                         AC4GarageLogic.RefreshPreview();
                     }
@@ -411,35 +504,182 @@ namespace ArmoredCore4NO
             }
             GUILayout.EndScrollView();
 
-            GUILayout.Space(8);
-            DrawColorSliderRow("MAIN ARMOR", ref cols.baseHex);
-            DrawColorSliderRow("SUB / AID", ref cols.aidHex);
-            DrawColorSliderRow("SUPPORT", ref cols.supportHex);
-            DrawColorSliderRow("OPTIONAL", ref cols.optionalHex);
-            DrawColorSliderRow("JOINT / FRAME", ref cols.jointHex);
-            DrawColorSliderRow("EYE & KOJIMA", ref cols.eyeHex);
-        }
-
-        private void DrawColorSliderRow(string label, ref string hex)
-        {
-            Color c = AC4ColorConfig.ParseHex(hex, Color.gray);
+            GUILayout.Space(6);
+            GUILayout.Label("<b>1. SELECT ARMOR ZONE:</b>");
             GUILayout.BeginHorizontal();
-            GUILayout.Label(label, GUILayout.Width(105));
-            Color prevBg = GUI.color;
-            GUI.color = new Color(c.r, c.g, c.b, 1f);
-            GUILayout.Box("", GUILayout.Width(24), GUILayout.Height(18));
-            GUI.color = prevBg;
-            GUILayout.Label("R", GUILayout.Width(14)); c.r = GUILayout.HorizontalSlider(c.r, 0f, 1f, GUILayout.Width(124));
-            GUILayout.Label("G", GUILayout.Width(14)); c.g = GUILayout.HorizontalSlider(c.g, 0f, 1f, GUILayout.Width(124));
-            GUILayout.Label("B", GUILayout.Width(14)); c.b = GUILayout.HorizontalSlider(c.b, 0f, 1f, GUILayout.Width(124));
-            string newHex = "#" + ColorUtility.ToHtmlStringRGB(c);
-            bool changed = !string.Equals(newHex, hex, StringComparison.OrdinalIgnoreCase);
-            if (changed) hex = newHex;
-            if ((changed && Event.current != null && Event.current.type == EventType.MouseUp) || GUILayout.Button("APPLY", GUILayout.Width(60)))
+            for (int i = 0; i < _paintChannelLabels.Length; i++)
+            {
+                Color slotCol = AC4ColorConfig.ParseHex(GetPaintChannelHex(cols, i), Color.gray);
+                GUI.backgroundColor = _paintSlotIdx == i ? new Color(0.45f, 0.95f, 0.78f) : Color.white;
+                if (GUILayout.Button(_paintChannelLabels[i], GUILayout.Height(26)))
+                {
+                    _paintSlotIdx = i;
+                    _paintCachedSlot = -1;
+                }
+                GUI.backgroundColor = Color.white;
+                Rect lastR = GUILayoutUtility.GetLastRect();
+                Color oldC = GUI.color;
+                GUI.color = slotCol;
+                GUI.DrawTexture(new Rect(lastR.x + 3, lastR.yMax - 5, lastR.width - 6, 3), Texture2D.whiteTexture);
+                GUI.color = oldC;
+            }
+            GUILayout.EndHorizontal();
+
+            string curHex = GetPaintChannelHex(cols, _paintSlotIdx);
+            if (_paintCachedSlot != _paintSlotIdx || !string.Equals(_paintCachedHex, curHex, StringComparison.OrdinalIgnoreCase))
+            {
+                Color c = AC4ColorConfig.ParseHex(curHex, Color.gray);
+                Color.RGBToHSV(c, out _paintH, out _paintS, out _paintV);
+                _paintCachedSlot = _paintSlotIdx;
+                _paintCachedHex = curHex;
+                _hexInputBuf = curHex;
+            }
+
+            EnsurePaintTextures(_paintH);
+
+            GUILayout.Space(8);
+            GUILayout.BeginHorizontal();
+
+            // Left: Interactive 2D SV Box + Hue Bar
+            Rect svRect = GUILayoutUtility.GetRect(156, 152, GUILayout.Width(156), GUILayout.Height(152));
+            GUI.DrawTexture(svRect, _svPickerTex, ScaleMode.StretchToFill);
+            float dotX = svRect.x + _paintS * svRect.width;
+            float dotY = svRect.y + (1f - _paintV) * svRect.height;
+            GUI.color = _paintV > 0.5f ? Color.black : Color.white;
+            GUI.Box(new Rect(dotX - 5, dotY - 5, 10, 10), "");
+            GUI.color = Color.white;
+
+            GUILayout.Space(6);
+            Rect hueRect = GUILayoutUtility.GetRect(26, 152, GUILayout.Width(26), GUILayout.Height(152));
+            GUI.DrawTexture(hueRect, _hueBarTex, ScaleMode.StretchToFill);
+            float hY = hueRect.y + (1f - _paintH) * hueRect.height;
+            GUI.color = Color.white;
+            GUI.DrawTexture(new Rect(hueRect.x - 2, hY - 2, hueRect.width + 4, 4), _swatchWhiteTex);
+
+            bool hsvEdited = false;
+            bool hsvReleased = false;
+            Event ev = Event.current;
+            if (ev != null && ev.button == 0 && (ev.type == EventType.MouseDown || ev.type == EventType.MouseDrag || ev.type == EventType.MouseUp))
+            {
+                if (svRect.Contains(ev.mousePosition))
+                {
+                    _paintS = Mathf.Clamp01((ev.mousePosition.x - svRect.x) / svRect.width);
+                    _paintV = Mathf.Clamp01(1f - (ev.mousePosition.y - svRect.y) / svRect.height);
+                    hsvEdited = true;
+                    hsvReleased = ev.type == EventType.MouseUp;
+                    if (ev.type != EventType.MouseUp) ev.Use();
+                }
+                else if (hueRect.Contains(ev.mousePosition))
+                {
+                    _paintH = Mathf.Clamp01(1f - (ev.mousePosition.y - hueRect.y) / hueRect.height);
+                    hsvEdited = true;
+                    hsvReleased = ev.type == EventType.MouseUp;
+                    if (ev.type != EventType.MouseUp) ev.Use();
+                }
+            }
+
+            if (hsvEdited)
+            {
+                Color picked = Color.HSVToRGB(_paintH, _paintS, _paintV);
+                string newHex = "#" + ColorUtility.ToHtmlStringRGB(picked);
+                SetPaintChannelHex(cols, _paintSlotIdx, newHex);
+                _paintCachedHex = newHex;
+                _hexInputBuf = newHex;
+                if (hsvReleased)
+                {
+                    AC4SaveData.Save();
+                    AC4GarageLogic.RefreshPreview();
+                }
+            }
+
+            GUILayout.Space(12);
+
+            // Right: Live Preview Swatch, Hex Code Box, Copy/Paste, RGB fine tuning, Quick Swatches
+            GUILayout.BeginVertical();
+            Color liveCol = Color.HSVToRGB(_paintH, _paintS, _paintV);
+            GUILayout.BeginHorizontal();
+            Color oldGui = GUI.color;
+            GUI.color = liveCol;
+            GUILayout.Box("", GUILayout.Width(54), GUILayout.Height(28));
+            GUI.color = oldGui;
+            GUILayout.Space(6);
+            _hexInputBuf = GUILayout.TextField(_hexInputBuf ?? curHex, 9, GUILayout.Width(84), GUILayout.Height(26));
+            if (GUILayout.Button("SET HEX", GUILayout.Width(70), GUILayout.Height(26)))
+            {
+                string fmt = _hexInputBuf.StartsWith("#") ? _hexInputBuf : "#" + _hexInputBuf;
+                if (ColorUtility.TryParseHtmlString(fmt, out var parsed))
+                {
+                    string cleanHex = "#" + ColorUtility.ToHtmlStringRGB(parsed);
+                    SetPaintChannelHex(cols, _paintSlotIdx, cleanHex);
+                    _paintCachedSlot = -1;
+                    AC4SaveData.Save();
+                    AC4GarageLogic.RefreshPreview();
+                }
+            }
+            if (GUILayout.Button("COPY", GUILayout.Width(52), GUILayout.Height(26)))
+                _copiedColorHex = GetPaintChannelHex(cols, _paintSlotIdx);
+            if (GUILayout.Button("PASTE", GUILayout.Width(56), GUILayout.Height(26)))
+            {
+                SetPaintChannelHex(cols, _paintSlotIdx, _copiedColorHex);
+                _paintCachedSlot = -1;
+                AC4SaveData.Save();
+                AC4GarageLogic.RefreshPreview();
+            }
+            if (GUILayout.Button("APPLY ALL", GUILayout.Width(76), GUILayout.Height(26)))
             {
                 AC4SaveData.Save();
                 AC4GarageLogic.RefreshPreview();
             }
+            GUILayout.EndHorizontal();
+
+            GUILayout.Space(6);
+            int r255 = Mathf.RoundToInt(liveCol.r * 255f);
+            int g255 = Mathf.RoundToInt(liveCol.g * 255f);
+            int b255 = Mathf.RoundToInt(liveCol.b * 255f);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"R {r255:000}", GUILayout.Width(46));
+            float nr = GUILayout.HorizontalSlider(liveCol.r, 0f, 1f, GUILayout.Width(100));
+            GUILayout.Label($"G {g255:000}", GUILayout.Width(46));
+            float ng = GUILayout.HorizontalSlider(liveCol.g, 0f, 1f, GUILayout.Width(100));
+            GUILayout.Label($"B {b255:000}", GUILayout.Width(46));
+            float nb = GUILayout.HorizontalSlider(liveCol.b, 0f, 1f, GUILayout.Width(100));
+            GUILayout.EndHorizontal();
+            if (Mathf.Abs(nr - liveCol.r) > 0.004f || Mathf.Abs(ng - liveCol.g) > 0.004f || Mathf.Abs(nb - liveCol.b) > 0.004f)
+            {
+                Color rgbCol = new Color(nr, ng, nb, 1f);
+                Color.RGBToHSV(rgbCol, out _paintH, out _paintS, out _paintV);
+                string newHex = "#" + ColorUtility.ToHtmlStringRGB(rgbCol);
+                SetPaintChannelHex(cols, _paintSlotIdx, newHex);
+                _paintCachedHex = newHex;
+                _hexInputBuf = newHex;
+                if (ev != null && ev.type == EventType.MouseUp)
+                {
+                    AC4SaveData.Save();
+                    AC4GarageLogic.RefreshPreview();
+                }
+            }
+
+            GUILayout.Space(6);
+            GUILayout.Label("QUICK TACTICAL SWATCHES:");
+            GUILayout.BeginHorizontal();
+            for (int si = 0; si < _quickSwatches.Length; si++)
+            {
+                var sw = _quickSwatches[si];
+                Color swCol = AC4ColorConfig.ParseHex(sw.hex, Color.gray);
+                GUI.backgroundColor = swCol;
+                if (GUILayout.Button("", GUILayout.Width(32), GUILayout.Height(22)))
+                {
+                    SetPaintChannelHex(cols, _paintSlotIdx, sw.hex);
+                    _paintCachedSlot = -1;
+                    AC4SaveData.Save();
+                    AC4GarageLogic.RefreshPreview();
+                }
+                if ((si + 1) % 12 == 0) { GUILayout.EndHorizontal(); GUILayout.BeginHorizontal(); }
+            }
+            GUI.backgroundColor = Color.white;
+            GUILayout.EndHorizontal();
+
+            GUILayout.EndVertical();
             GUILayout.EndHorizontal();
         }
 
@@ -531,6 +771,15 @@ namespace ArmoredCore4NO
             GUILayout.EndScrollView();
             GUILayout.EndVertical();
             GUILayout.EndHorizontal();
+        }
+
+        private Vector2 _afScroll;
+
+        private void DrawArmsFortsTab()
+        {
+            _afScroll = GUILayout.BeginScrollView(_afScroll, GUILayout.Height(Screen.height - 295));
+            AC4AfCheatWindow.DrawArmsFortPanelContents();
+            GUILayout.EndScrollView();
         }
 
         private void DrawFooterSpecs(AC4Specs sp)

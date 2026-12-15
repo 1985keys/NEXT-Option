@@ -22,74 +22,247 @@ namespace ArmoredCore4NO
     /// </summary>
     public static class AC4TargetingPatches
     {
-        private static readonly FieldInfo AimCurrentTarget = AccessTools.Field(typeof(AimSolver), "currentTarget");
-        private static readonly FieldInfo AimAttachedUnit = AccessTools.Field(typeof(AimSolver), "attachedUnit");
-        private static readonly FieldInfo AimFiringTransform = AccessTools.Field(typeof(AimSolver), "firingTransform");
-        private static readonly FieldInfo AimWeaponInfo = AccessTools.Field(typeof(AimSolver), "weaponInfo");
+        private static AccessTools.FieldRef<T, TField> TryFieldRef<T, TField>(string name) where T : class
+        {
+            try { return AccessTools.FieldRefAccess<T, TField>(name); }
+            catch { return null; }
+        }
 
-        private static readonly FieldInfo TurretAttachedUnit = AccessTools.Field(typeof(Turret), "attachedUnit");
-        private static readonly FieldInfo TurretPotentialTargets = AccessTools.Field(typeof(Turret), "potentialTargets");
-        private static readonly FieldInfo TurretFiringCones = AccessTools.Field(typeof(Turret), "firingCones");
-        private static readonly FieldInfo TurretWeaponStations = AccessTools.Field(typeof(Turret), "weaponStations");
-        private static readonly FieldInfo TurretOnlyDefensive = AccessTools.Field(typeof(Turret), "onlyDefensive");
-        private static readonly FieldInfo TurretDisabled = AccessTools.Field(typeof(Turret), "disabled");
+        private static readonly AccessTools.FieldRef<AimSolver, Unit> AimCurrentTarget = TryFieldRef<AimSolver, Unit>("currentTarget");
+        private static readonly AccessTools.FieldRef<AimSolver, Unit> AimAttachedUnit = TryFieldRef<AimSolver, Unit>("attachedUnit");
+        private static readonly AccessTools.FieldRef<AimSolver, Transform> AimFiringTransform = TryFieldRef<AimSolver, Transform>("firingTransform");
+        private static readonly AccessTools.FieldRef<AimSolver, WeaponInfo> AimWeaponInfo = TryFieldRef<AimSolver, WeaponInfo>("weaponInfo");
 
-        private static readonly FieldInfo FcAttachedUnit = AccessTools.Field(typeof(FireControl), "attachedUnit");
-        private static readonly FieldInfo FcRadar = AccessTools.Field(typeof(FireControl), "radar");
-        private static readonly FieldInfo FcAvailableTurrets = AccessTools.Field(typeof(FireControl), "availableTurrets");
+        private static readonly AccessTools.FieldRef<Turret, Unit> TurretAttachedUnit = TryFieldRef<Turret, Unit>("attachedUnit");
+        private static readonly AccessTools.FieldRef<Turret, List<Unit>> TurretPotentialTargets = TryFieldRef<Turret, List<Unit>>("potentialTargets");
+        private static readonly AccessTools.FieldRef<Turret, FiringCone[]> TurretFiringCones = TryFieldRef<Turret, FiringCone[]>("firingCones");
+        private static readonly AccessTools.FieldRef<Turret, WeaponStation[]> TurretWeaponStations = TryFieldRef<Turret, WeaponStation[]>("weaponStations");
+        private static readonly AccessTools.FieldRef<Turret, bool> TurretOnlyDefensive = TryFieldRef<Turret, bool>("onlyDefensive");
+        private static readonly AccessTools.FieldRef<Turret, bool> TurretDisabled = TryFieldRef<Turret, bool>("disabled");
 
-        private static readonly FieldInfo ShipAiShip = AccessTools.Field(typeof(ShipAI), "ship");
-        private static readonly FieldInfo ShipAiTarget = AccessTools.Field(typeof(ShipAI), "currentTarget");
-        private static readonly FieldInfo ShipAiPriority = AccessTools.Field(typeof(ShipAI), "currentTargetPriority");
+        private static readonly AccessTools.FieldRef<FireControl, Unit> FcAttachedUnit = TryFieldRef<FireControl, Unit>("attachedUnit");
+        private static readonly AccessTools.FieldRef<FireControl, Radar> FcRadar = TryFieldRef<FireControl, Radar>("radar");
+        private static readonly AccessTools.FieldRef<FireControl, List<Turret>> FcAvailableTurrets = TryFieldRef<FireControl, List<Turret>>("availableTurrets");
 
-        private static readonly FieldInfo DetectorAttachedUnit = AccessTools.Field(typeof(TargetDetector), "attachedUnit");
-        private static readonly FieldInfo DetectorScanner = AccessTools.Field(typeof(TargetDetector), "scanner");
-        private static readonly FieldInfo DetectorVisualRange = AccessTools.Field(typeof(TargetDetector), "visualRange");
-        private static readonly FieldInfo DetectorDetectedTargets = AccessTools.Field(typeof(TargetDetector), "detectedTargets");
+        private static readonly AccessTools.FieldRef<ShipAI, Ship> ShipAiShip = TryFieldRef<ShipAI, Ship>("ship");
+        private static readonly AccessTools.FieldRef<ShipAI, Unit> ShipAiTarget = TryFieldRef<ShipAI, Unit>("currentTarget");
+        private static readonly AccessTools.FieldRef<ShipAI, float> ShipAiPriority = TryFieldRef<ShipAI, float>("currentTargetPriority");
 
-        private static readonly FieldInfo PilotCurrentTarget = AccessTools.Field(typeof(AIPilotCombatModes), "currentTarget");
-        private static readonly FieldInfo PilotCurrentWeaponInfo = AccessTools.Field(typeof(AIPilotCombatModes), "currentWeaponInfo");
-        private static readonly FieldInfo PilotAircraft = AccessTools.Field(typeof(PilotBaseState), "aircraft");
-        private static readonly FieldInfo PilotDestination = AccessTools.Field(typeof(PilotBaseState), "destination");
-        private static readonly FieldInfo PilotAimTargetVel = AccessTools.Field(typeof(AIPilotCombatModes), "aimTargetVel");
-        private static readonly FieldInfo PilotTargetVel = AccessTools.Field(typeof(AIPilotCombatModes), "targetVel");
-        private static readonly FieldInfo PilotLastGunFiredTime = AccessTools.Field(typeof(AIPilotCombatModes), "lastGunFiredTime");
-        private static readonly FieldInfo PilotField = AccessTools.Field(typeof(PilotBaseState), "pilot");
+        private static readonly AccessTools.FieldRef<TargetDetector, Unit> DetectorAttachedUnit = TryFieldRef<TargetDetector, Unit>("attachedUnit");
+        private static readonly AccessTools.FieldRef<TargetDetector, Transform> DetectorScanner = TryFieldRef<TargetDetector, Transform>("scanner");
+        private static readonly AccessTools.FieldRef<TargetDetector, float> DetectorVisualRange = TryFieldRef<TargetDetector, float>("visualRange");
+        private static readonly AccessTools.FieldRef<MapIcon, bool> MapIconSelected = TryFieldRef<MapIcon, bool>("isSelected");
+
+        private static readonly AccessTools.FieldRef<AIPilotCombatModes, Unit> PilotCurrentTarget = TryFieldRef<AIPilotCombatModes, Unit>("currentTarget");
+        private static readonly AccessTools.FieldRef<AIPilotCombatModes, WeaponInfo> PilotCurrentWeaponInfo = TryFieldRef<AIPilotCombatModes, WeaponInfo>("currentWeaponInfo");
+        private static readonly AccessTools.FieldRef<AIPilotCombatModes, Vector3> PilotAimTargetVel = TryFieldRef<AIPilotCombatModes, Vector3>("aimTargetVel");
+        private static readonly AccessTools.FieldRef<AIPilotCombatModes, Vector3> PilotTargetVel = TryFieldRef<AIPilotCombatModes, Vector3>("targetVel");
+        private static readonly AccessTools.FieldRef<AIPilotCombatModes, float> PilotLastGunFiredTime = TryFieldRef<AIPilotCombatModes, float>("lastGunFiredTime");
+        private static readonly AccessTools.FieldRef<PilotBaseState, Aircraft> PilotAircraft = TryFieldRef<PilotBaseState, Aircraft>("aircraft");
+        private static readonly AccessTools.FieldRef<PilotBaseState, GlobalPosition> PilotDestination = TryFieldRef<PilotBaseState, GlobalPosition>("destination");
+        private static readonly AccessTools.FieldRef<PilotBaseState, Pilot> PilotField = TryFieldRef<PilotBaseState, Pilot>("pilot");
 
         private static readonly FieldInfo MainMenuMissionsBtn = AccessTools.Field(typeof(MainMenu), "missionsButton");
+        private static readonly Dictionary<int, float> _detectorNextCheck = new Dictionary<int, float>(256);
+        private static readonly List<int> _pruneKeys = new List<int>(64);
 
         private static bool IsHostileNext(Unit analyzer, Unit candidate)
         {
-            return candidate is AC4NextUnit ac
-                && !ac.disabled
-                && analyzer != null
-                && analyzer.NetworkHQ != null
-                && ac.NetworkHQ != null
-                && analyzer.NetworkHQ != ac.NetworkHQ;
+            if (!(candidate is AC4NextUnit ac) || ac.disabled || analyzer == null)
+                return false;
+            if (ac.IsNeutralEvil)
+                return true;
+            FactionHQ aHq = analyzer.NetworkHQ ?? analyzer.MapHQ ?? analyzer.Editor_HQ;
+            FactionHQ cHq = ac.NetworkHQ ?? ac.RecordedHQ ?? ac.MapHQ;
+            return aHq != null && cHq != null && aHq != cHq;
         }
 
-        private static IEnumerable<AC4NextUnit> EnumerateLiveNextUnits()
+        private static bool IsHostileAf(Unit analyzer, Unit candidate)
         {
-            if (AC4Session.PlayerUnit != null && !AC4Session.PlayerUnit.disabled)
-                yield return AC4Session.PlayerUnit;
-            var enemies = AC4EnemyManager.ActiveEnemies;
-            if (enemies != null)
+            if (!(candidate is AC4ArmsFortUnit af) || af.disabled || analyzer == null || analyzer == af)
+                return false;
+            if (af.IsNeutralEvil)
+                return true;
+            FactionHQ aHq = analyzer.NetworkHQ ?? analyzer.MapHQ ?? analyzer.Editor_HQ;
+            FactionHQ cHq = af.RecordedHQ ?? af.MapHQ;
+            return aHq != null && cHq != null && aHq != cHq;
+        }
+
+        private static bool IsHostileModBossOrNext(Unit analyzer, Unit candidate)
+            => IsHostileNext(analyzer, candidate) || IsHostileAf(analyzer, candidate);
+
+        private static readonly AccessTools.FieldRef<BulletSim, List<BulletSim.Bullet>> BulletSimBullets
+            = TryFieldRef<BulletSim, List<BulletSim.Bullet>>("bullets");
+
+        [HarmonyPatch(typeof(BulletSim), nameof(BulletSim.AddBullet))]
+        private static class BulletSim_AddBullet_Patch
+        {
+            static void Postfix(BulletSim __instance, Unit target)
             {
-                for (int i = 0; i < enemies.Count; i++)
+                if (!(target is AC4NextUnit) || BulletSimBullets == null)
+                    return;
+                var list = BulletSimBullets(__instance);
+                if (list != null && list.Count > 0)
+                    list[list.Count - 1].proximityFuse = false;
+            }
+        }
+
+        [HarmonyPatch(typeof(UnitMapIcon), "IsLocalPlayerAircraft")]
+        private static class UnitMapIcon_IsLocalPlayerAircraft_Patch
+        {
+            static void Postfix(UnitMapIcon __instance, ref bool __result)
+            {
+                if (!__result && AC4Session.IsPiloting && AC4Session.PlayerUnit != null && __instance.unit == AC4Session.PlayerUnit)
+                    __result = true;
+            }
+        }
+
+        [HarmonyPatch(typeof(DynamicMap), "CenterMinimizedMap")]
+        private static class DynamicMap_CenterMinimizedMap_Patch
+        {
+            static bool Prefix(DynamicMap __instance)
+            {
+                if (!AC4Session.IsPiloting || AC4Session.PlayerNext == null || __instance == null || __instance.mapImage == null || __instance.mapBackground == null)
+                    return true;
+                if (SceneSingleton<CameraStateManager>.i == null)
+                    return true;
+
+                Vector3 camMap = SceneSingleton<CameraStateManager>.i.transform.position.ToGlobalPosition().AsVector3() * __instance.mapDisplayFactor;
+                Vector3 acFwd = AC4Session.PlayerNext.transform.forward;
+                acFwd.y = 0f;
+                if (acFwd.sqrMagnitude < 1e-4f) acFwd = Vector3.forward;
+                Vector3 leadMap = camMap + acFwd.normalized * __instance.mapDisplayFactor * 3600f;
+
+                __instance.mapImage.transform.eulerAngles = new Vector3(0f, 0f, AC4Session.PlayerNext.transform.eulerAngles.y);
+                __instance.mapImage.transform.localPosition =
+                    (__instance.mapImage.transform.right * (0f - leadMap.x) + __instance.mapImage.transform.up * (0f - leadMap.z))
+                    * __instance.mapImage.transform.localScale.x
+                    * __instance.mapBackground.transform.localScale.x;
+
+                if (__instance.viewIndicator != null)
                 {
-                    var ai = enemies[i];
-                    if (ai == null) continue;
-                    var u = ai.GetComponent<AC4NextUnit>();
-                    if (u != null && !u.disabled)
-                        yield return u;
+                    __instance.viewIndicator.transform.localPosition = new Vector3(camMap.x, camMap.z, 0f);
+                    __instance.viewIndicator.transform.eulerAngles = new Vector3(0f, 0f, __instance.mapImage.transform.eulerAngles.z - SceneSingleton<CameraStateManager>.i.transform.eulerAngles.y);
+                }
+                return false;
+            }
+        }
+
+        private static readonly AccessTools.FieldRef<IRFlare, Vector3> IrFlareVel = TryFieldRef<IRFlare, Vector3>("velocity");
+        private static readonly AccessTools.FieldRef<IRFlare, IRSource> IrFlareIR = TryFieldRef<IRFlare, IRSource>("IR");
+        private static readonly AccessTools.FieldRef<IRFlare, ParticleSystem> IrFlareSmoke = TryFieldRef<IRFlare, ParticleSystem>("smokeParticles");
+
+        private class AC4FlareUnitLink : MonoBehaviour
+        {
+            public Unit owner;
+            public IRSource ir;
+            private float _born;
+            private bool _detached;
+
+            private void OnEnable() => _born = Time.timeSinceLevelLoad;
+
+            private void Update()
+            {
+                if (_detached || ir == null || owner == null) return;
+                if (Time.timeSinceLevelLoad - _born < 0.5f) return;
+                if (FastMath.OutOfRange(transform.position, owner.transform.position, 100f))
+                {
+                    _detached = true;
+                    try { owner.RemoveIRSource(ir); } catch { }
                 }
             }
+
+            private void OnDestroy()
+            {
+                if (!_detached && ir != null && owner != null)
+                {
+                    _detached = true;
+                    try { owner.RemoveIRSource(ir); } catch { }
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(IRFlare), nameof(IRFlare.LaunchFlare))]
+        private static class IRFlare_LaunchFlare_Patch
+        {
+            static bool Prefix(IRFlare __instance, Aircraft aircraft, Transform launchPoint, Vector3 launchVelocity)
+            {
+                if (aircraft != null || IrFlareVel == null || IrFlareIR == null)
+                    return true;
+
+                var ir = new IRSource(__instance.transform, 2.2f, flare: true);
+                IrFlareIR(__instance) = ir;
+                Vector3 pos = launchPoint != null ? launchPoint.position : __instance.transform.position;
+                __instance.transform.position = pos - launchVelocity * Time.deltaTime;
+                IrFlareVel(__instance) = launchVelocity;
+
+                Unit ownerU = launchPoint != null ? launchPoint.GetComponentInParent<Unit>() : null;
+                if (ownerU != null)
+                {
+                    try { ownerU.AddIRSource(ir); } catch { }
+                    var lnk = __instance.gameObject.AddComponent<AC4FlareUnitLink>();
+                    lnk.owner = ownerU;
+                    lnk.ir = ir;
+                }
+
+                ParticleSystem smoke = IrFlareSmoke != null ? IrFlareSmoke(__instance) : null;
+                if (smoke != null)
+                {
+                    var main = smoke.main;
+                    main.simulationSpace = ParticleSystemSimulationSpace.Custom;
+                    main.customSimulationSpace = Datum.origin;
+                    var ep = new ParticleSystem.EmitParams
+                    {
+                        position = __instance.transform.GlobalPosition().AsVector3(),
+                        velocity = launchVelocity + main.startSpeed.constant * launchVelocity.magnitude * 0.01f * new Vector3(UnityEngine.Random.Range(-1f, 1f), UnityEngine.Random.Range(-1f, 1f), UnityEngine.Random.Range(-1f, 1f))
+                    };
+                    smoke.Emit(ep, 1);
+                }
+                return false;
+            }
+        }
+
+        private static AC4NextUnit FindLiveNextById(PersistentID id)
+        {
+            var list = AC4NextUnit.ActiveNextUnits;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var u = list[i];
+                if (u != null && !u.disabled && u.persistentID == id)
+                    return u;
+            }
+            return null;
+        }
+
+        private static void PruneExpired(Dictionary<int, float> dict, float now)
+        {
+            if (dict.Count <= 96) return;
+            _pruneKeys.Clear();
+            foreach (var kv in dict)
+            {
+                if (now > kv.Value + 5f) _pruneKeys.Add(kv.Key);
+            }
+            for (int i = 0; i < _pruneKeys.Count; i++) dict.Remove(_pruneKeys[i]);
+            if (dict.Count > 512) dict.Clear();
+            _pruneKeys.Clear();
+        }
+
+        private static AC4ArmsFortUnit FindLiveAfById(PersistentID id)
+        {
+            var list = AC4ArmsFortUnit.ActiveAFs;
+            for (int i = 0; i < list.Count; i++)
+            {
+                var u = list[i];
+                if (u != null && !u.disabled && u.persistentID == id)
+                    return u;
+            }
+            return null;
         }
 
         private static bool IsGroundOrNaval(Unit u)
         {
             if (u == null) return false;
-            return !(u is Aircraft) && !(u is Missile) && !(u is AC4NextUnit);
+            return !(u is Aircraft) && !(u is Missile) && !(u is AC4NextUnit) && !(u is AC4ArmsFortUnit);
         }
 
         // =====================================================================
@@ -139,6 +312,11 @@ namespace ArmoredCore4NO
                     newKnownPos = (targetTransform.position + Vector3.up * 5.2f).ToGlobalPosition();
                     knownVel = AC4FCS.GetUnitVelocity(ac);
                 }
+                else if (target is AC4ArmsFortUnit af && !af.disabled)
+                {
+                    newKnownPos = af.GetBestSubPartAimPoint(targetTransform != null ? targetTransform.position : af.transform.position).ToGlobalPosition();
+                    knownVel = af.CurrentVelocity;
+                }
             }
         }
 
@@ -147,21 +325,28 @@ namespace ArmoredCore4NO
         {
             static void Postfix(AimSolver __instance, ref float targetRange, ref Vector3 __result)
             {
-                Unit currentTarget = AimCurrentTarget?.GetValue(__instance) as Unit;
-                if (!(currentTarget is AC4NextUnit ac) || ac.disabled)
+                if (AimCurrentTarget == null || AimFiringTransform == null || AimWeaponInfo == null)
+                    return;
+                Unit currentTarget = AimCurrentTarget(__instance);
+                bool isNext = currentTarget is AC4NextUnit ac && !ac.disabled;
+                bool isAf = !isNext && currentTarget is AC4ArmsFortUnit af && !af.disabled;
+                if (!isNext && !isAf)
                     return;
 
-                Transform firingTransform = AimFiringTransform?.GetValue(__instance) as Transform;
-                WeaponInfo weaponInfo = AimWeaponInfo?.GetValue(__instance) as WeaponInfo;
+                Transform firingTransform = AimFiringTransform(__instance);
+                WeaponInfo weaponInfo = AimWeaponInfo(__instance);
                 if (firingTransform == null || weaponInfo == null)
                     return;
 
-                Unit attachedUnit = AimAttachedUnit?.GetValue(__instance) as Unit;
+                Unit attachedUnit = AimAttachedUnit != null ? AimAttachedUnit(__instance) : null;
                 GlobalPosition fromPos = firingTransform.GlobalPosition();
-                GlobalPosition targetPos = (ac.transform.position + Vector3.up * 5.2f).ToGlobalPosition();
+                Vector3 tgtWorld = isNext
+                    ? (((AC4NextUnit)currentTarget).transform.position + Vector3.up * 5.2f)
+                    : ((AC4ArmsFortUnit)currentTarget).GetBestSubPartAimPoint(firingTransform.position);
+                GlobalPosition targetPos = tgtWorld.ToGlobalPosition();
                 targetRange = FastMath.Distance(targetPos, fromPos);
 
-                Vector3 tVel = AC4FCS.GetUnitVelocity(ac);
+                Vector3 tVel = AC4FCS.GetUnitVelocity(currentTarget);
                 Vector3 sVel = (attachedUnit != null && attachedUnit.speed >= 1f && attachedUnit.rb != null)
                     ? attachedUnit.rb.velocity
                     : Vector3.zero;
@@ -195,12 +380,25 @@ namespace ArmoredCore4NO
         {
             static void Prefix(Missile __instance, ref GlobalPosition aimPoint, ref Vector3 targetVel)
             {
-                if (!__instance.targetID.IsValid)
+                if (AC4Weapons.TryGetHijackedAim(__instance, out Vector3 hijackedAim, out Vector3 hijackedVel))
+                {
+                    aimPoint = hijackedAim.ToGlobalPosition();
+                    targetVel = hijackedVel;
                     return;
-                if (!UnitRegistry.TryGetUnit(__instance.targetID, out Unit target))
+                }
+                if ((AC4NextUnit.ActiveNextUnits.Count == 0 && AC4ArmsFortUnit.ActiveAFs.Count == 0) || !__instance.targetID.IsValid)
                     return;
-                if (!(target is AC4NextUnit ac) || ac.disabled)
+                AC4NextUnit ac = FindLiveNextById(__instance.targetID);
+                if (ac == null)
+                {
+                    AC4ArmsFortUnit afTgt = FindLiveAfById(__instance.targetID);
+                    if (afTgt != null)
+                    {
+                        aimPoint = afTgt.GetBestSubPartAimPoint(__instance.transform.position).ToGlobalPosition();
+                        targetVel = afTgt.CurrentVelocity;
+                    }
                     return;
+                }
 
                 if (ac.IsLocalPlayerOwned)
                 {
@@ -213,6 +411,17 @@ namespace ArmoredCore4NO
                         float now = Time.unscaledTime;
                         if (!_flareSpoofCache.TryGetValue(id, out var entry) || now > entry.until)
                         {
+                            if (_flareSpoofCache.Count > 64)
+                            {
+                                _pruneKeys.Clear();
+                                foreach (var kv in _flareSpoofCache)
+                                {
+                                    if (now > kv.Value.until + 4f) _pruneKeys.Add(kv.Key);
+                                }
+                                for (int k = 0; k < _pruneKeys.Count; k++) _flareSpoofCache.Remove(_pruneKeys[k]);
+                                if (_flareSpoofCache.Count > 256) _flareSpoofCache.Clear();
+                                _pruneKeys.Clear();
+                            }
                             bool bite = UnityEngine.Random.value < 0.68f;
                             entry = (bite, now + 3.2f);
                             _flareSpoofCache[id] = entry;
@@ -244,43 +453,44 @@ namespace ArmoredCore4NO
         {
             static void Postfix(AIPilotCombatModes __instance)
             {
-                if (PilotCurrentTarget == null || PilotAircraft == null)
+                if (AC4NextUnit.ActiveNextUnits.Count == 0 || PilotCurrentTarget == null || PilotAircraft == null)
                     return;
 
-                Unit currentTarget = PilotCurrentTarget.GetValue(__instance) as Unit;
+                Unit currentTarget = PilotCurrentTarget(__instance);
                 if (!(currentTarget is AC4NextUnit ac) || ac.disabled)
                     return;
 
-                Aircraft aircraft = PilotAircraft.GetValue(__instance) as Aircraft;
-                WeaponInfo wi = PilotCurrentWeaponInfo?.GetValue(__instance) as WeaponInfo;
+                Aircraft aircraft = PilotAircraft(__instance);
+                WeaponInfo wi = PilotCurrentWeaponInfo != null ? PilotCurrentWeaponInfo(__instance) : null;
                 if (aircraft == null || wi == null || aircraft.weaponManager?.currentWeaponStation == null)
                     return;
 
                 Vector3 tVel = AC4FCS.GetUnitVelocity(ac);
-                PilotTargetVel?.SetValue(__instance, tVel);
-                PilotAimTargetVel?.SetValue(__instance, tVel);
+                if (PilotTargetVel != null) PilotTargetVel(__instance) = tVel;
+                if (PilotAimTargetVel != null) PilotAimTargetVel(__instance) = tVel;
 
                 float dist = Vector3.Distance(ac.transform.position, aircraft.transform.position);
                 float projSpeed = Mathf.Max(wi.muzzleVelocity, 300f);
                 float t = Mathf.Clamp(dist / projSpeed, 0f, 4f);
                 Vector3 leadPos = ac.transform.position + Vector3.up * 5.2f + tVel * t + 0.5f * 9.81f * wi.gravMult * t * t * Vector3.up;
-                PilotDestination?.SetValue(__instance, leadPos.ToGlobalPosition());
+                if (PilotDestination != null) PilotDestination(__instance) = leadPos.ToGlobalPosition();
 
                 Vector3 gunFwd = Vector3.zero;
-                foreach (Weapon w in aircraft.weaponManager.currentWeaponStation.Weapons)
+                var weps = aircraft.weaponManager.currentWeaponStation.Weapons;
+                for (int i = 0; i < weps.Count; i++)
                 {
-                    if (w != null)
-                        gunFwd += w.transform.forward;
+                    if (weps[i] != null)
+                        gunFwd += weps[i].transform.forward;
                 }
                 if (gunFwd.sqrMagnitude > 0.001f)
                 {
                     float aimAngle = Vector3.Angle(gunFwd.normalized, leadPos - aircraft.transform.position);
-                    float lastFire = (float)(PilotLastGunFiredTime?.GetValue(__instance) ?? 0f);
+                    float lastFire = PilotLastGunFiredTime != null ? PilotLastGunFiredTime(__instance) : 0f;
                     if (dist < wi.targetRequirements.maxRange * 0.95f && aimAngle < 4.2f && Time.timeSinceLevelLoad - lastFire > wi.fireInterval)
                     {
-                        var pilotObj = PilotField?.GetValue(__instance) as Pilot;
+                        var pilotObj = PilotField != null ? PilotField(__instance) : null;
                         pilotObj?.Fire();
-                        PilotLastGunFiredTime?.SetValue(__instance, Time.timeSinceLevelLoad);
+                        if (PilotLastGunFiredTime != null) PilotLastGunFiredTime(__instance) = Time.timeSinceLevelLoad;
                     }
                 }
             }
@@ -295,25 +505,136 @@ namespace ArmoredCore4NO
         {
             static void Postfix(TargetDetector __instance)
             {
-                Unit attached = DetectorAttachedUnit?.GetValue(__instance) as Unit;
-                if (attached == null || attached.NetworkHQ == null)
+                var nextUnits = AC4NextUnit.ActiveNextUnits;
+                var afUnits = AC4ArmsFortUnit.ActiveAFs;
+                var gruntUnits = AC4GruntUnit.ActiveGrunts;
+                if ((nextUnits.Count == 0 && afUnits.Count == 0 && gruntUnits.Count == 0) || DetectorAttachedUnit == null || DetectorScanner == null)
                     return;
 
-                Transform scanner = DetectorScanner?.GetValue(__instance) as Transform;
-                List<Unit> detected = DetectorDetectedTargets?.GetValue(__instance) as List<Unit>;
+                float now = Time.unscaledTime;
+                int id = __instance.GetInstanceID();
+                if (_detectorNextCheck.TryGetValue(id, out float nextAt) && now < nextAt)
+                    return;
+                _detectorNextCheck[id] = now + 0.90f;
+                if (_detectorNextCheck.Count > 256) PruneExpired(_detectorNextCheck, now);
+
+                Unit attached = DetectorAttachedUnit(__instance);
+                if (attached == null || attached.disabled)
+                    return;
+
+                Transform scanner = DetectorScanner(__instance);
+                List<Unit> detected = __instance.detectedTargets;
                 if (scanner == null || detected == null)
                     return;
 
-                float vRange = (float)(DetectorVisualRange?.GetValue(__instance) ?? 5000f);
+                float vRange = DetectorVisualRange != null ? DetectorVisualRange(__instance) : 5000f;
                 float maxDist = Mathf.Max(vRange * 1.4f, 12000f);
-                foreach (var nextU in EnumerateLiveNextUnits())
+                GlobalPosition scanPos = scanner.GlobalPosition();
+                for (int i = 0; i < nextUnits.Count; i++)
                 {
+                    var nextU = nextUnits[i];
                     if (!IsHostileNext(attached, nextU) || detected.Contains(nextU))
                         continue;
-                    if (FastMath.InRange(scanner.GlobalPosition(), nextU.GlobalPosition(), maxDist))
+                    if (FastMath.InRange(scanPos, nextU.GlobalPosition(), maxDist))
                         DetectorManager.RequestLoSCheck(__instance, nextU);
                 }
+
+                float afDetectDist = Mathf.Max(vRange * 2.2f, 8500f);
+                for (int i = 0; i < afUnits.Count; i++)
+                {
+                    var afU = afUnits[i];
+                    if (!IsHostileAf(attached, afU) || detected.Contains(afU))
+                        continue;
+                    if (FastMath.InRange(scanPos, afU.GlobalPosition(), afDetectDist))
+                    {
+                        Vector3 aimPt = afU.GetBestSubPartAimPoint(scanner.position);
+                        if (!Physics.Linecast(scanner.position, aimPt, (int)PhysicsLayers.StaticsMask))
+                            __instance.DetectTarget(afU);
+                    }
+                }
+
+                float gruntDetectDist = Mathf.Max(vRange * 1.35f, 4000f);
+                FactionHQ attachedHq = attached.NetworkHQ ?? attached.MapHQ ?? attached.Editor_HQ;
+                for (int i = 0; i < gruntUnits.Count; i++)
+                {
+                    var gruntU = gruntUnits[i];
+                    if (gruntU == null || gruntU.disabled || detected.Contains(gruntU))
+                        continue;
+                    FactionHQ gHq = gruntU.RecordedHQ ?? gruntU.NetworkHQ ?? gruntU.MapHQ;
+                    if (attachedHq == null || gHq == null || gHq == attachedHq)
+                        continue;
+                    if (FastMath.InRange(scanPos, gruntU.GlobalPosition(), gruntDetectDist))
+                        DetectorManager.RequestLoSCheck(__instance, gruntU);
+                }
             }
+        }
+
+        [HarmonyPatch(typeof(Radar), "RadarCheck")]
+        private static class Radar_RadarCheck_Patch
+        {
+            static void Postfix(Radar __instance)
+            {
+                var afUnits = AC4ArmsFortUnit.ActiveAFs;
+                if (afUnits.Count == 0 || DetectorAttachedUnit == null || DetectorScanner == null)
+                    return;
+
+                Unit attached = DetectorAttachedUnit(__instance);
+                Transform scanner = DetectorScanner(__instance);
+                if (attached == null || attached.disabled || scanner == null)
+                    return;
+                FactionHQ attachedHq = attached.NetworkHQ ?? attached.MapHQ ?? attached.Editor_HQ;
+                if (attachedHq == null)
+                    return;
+
+                float maxRadarRange = __instance.RadarParameters.maxRange;
+                GlobalPosition scanPos = scanner.GlobalPosition();
+                for (int i = 0; i < afUnits.Count; i++)
+                {
+                    var afU = afUnits[i];
+                    if (afU == null || afU.disabled) continue;
+                    // Boscali/Primeva AFs already sit in HQ.factionRadarReturn; NeutralEvil has RecordedHQ == null and needs explicit RadarCheck.
+                    if (!afU.IsNeutralEvil && afU.RecordedHQ != null) continue;
+                    if (FastMath.InRange(scanPos, afU.GlobalPosition(), maxRadarRange))
+                        DetectorManager.RequestRadarCheck(__instance, afU, afU);
+                }
+            }
+        }
+
+        [HarmonyPatch(typeof(UnitMapIcon), "GetColor")]
+        private static class UnitMapIcon_GetColor_Patch
+        {
+            static void Postfix(UnitMapIcon __instance, ref Color __result)
+            {
+                if (__instance == null || !(__instance.unit is AC4ArmsFortUnit afU) || !afU.IsNeutralEvil)
+                    return;
+                bool sel = MapIconSelected != null && MapIconSelected(__instance);
+                __result = sel
+                    ? NuclearOption.UIStyleSystem.ThemeManager.Active.ColorTheme.MapIconHostileSelected
+                    : NuclearOption.UIStyleSystem.ThemeManager.Active.ColorTheme.MapIconHostile;
+            }
+        }
+
+        [HarmonyPatch(typeof(DynamicMap), nameof(DynamicMap.AddIcon), new[] { typeof(PersistentID) })]
+        private static class DynamicMap_AddIcon_Patch
+        {
+            static bool Prefix(PersistentID id)
+            {
+                if (UnitRegistry.TryGetUnit(id, out Unit u) && u is Ship && u.GetComponent<AC4MotherwillCarrierHost>() != null)
+                    return false;
+                return true;
+            }
+        }
+
+        [HarmonyPatch(typeof(Ship), "CheckShipBuoyancy")]
+        private static class Ship_CheckShipBuoyancy_Patch
+        {
+            static bool Prefix(Ship __instance) => __instance == null || __instance.GetComponent<AC4MotherwillCarrierHost>() == null;
+        }
+
+        [HarmonyPatch(typeof(Ship), "ApplyJobResults")]
+        private static class Ship_ApplyJobResults_Patch
+        {
+            static bool Prefix(Ship __instance) => __instance == null || __instance.GetComponent<AC4MotherwillCarrierHost>() == null;
         }
 
         [HarmonyPatch(typeof(CombatAI), nameof(CombatAI.AnalyzeTarget))]
@@ -321,13 +642,17 @@ namespace ArmoredCore4NO
         {
             static void Postfix(WeaponStation weaponStation, Unit analyzer, TrackingInfo trackingInfo, float armorTierOptimism, float targetDistance, float maxRangeMultiplier, ref OpportunityThreat __result)
             {
-                if (trackingInfo == null || weaponStation == null || weaponStation.Cargo)
+                if ((AC4NextUnit.ActiveNextUnits.Count == 0 && AC4ArmsFortUnit.ActiveAFs.Count == 0) || trackingInfo == null || weaponStation == null || weaponStation.Cargo)
                     return;
-                if (!trackingInfo.TryGetUnit(out Unit target) || !IsHostileNext(analyzer, target))
+                if (!trackingInfo.TryGetUnit(out Unit target) || !IsHostileModBossOrNext(analyzer, target))
                     return;
 
                 WeaponInfo wi = weaponStation.WeaponInfo;
-                if (wi == null || wi.nuclear || wi.targetRequirements.maxAltitude < 2f)
+                if (wi == null)
+                    return;
+
+                bool isAf = target is AC4ArmsFortUnit;
+                if (!isAf && (wi.nuclear || wi.targetRequirements.maxAltitude < 2f))
                     return;
 
                 float dist = targetDistance >= 0f
@@ -336,6 +661,19 @@ namespace ArmoredCore4NO
                 float maxR = wi.targetRequirements.maxRange * Mathf.Max(maxRangeMultiplier, 1f);
                 if (dist > maxR || dist < wi.targetRequirements.minRange)
                     return;
+
+                if (isAf)
+                {
+                    float afAlt = target is AC4ArmsFortUnit afU && afU.Def != null ? afU.Def.CruiseAlt : 0f;
+                    if (afAlt > 50f && wi.targetRequirements.maxAltitude < 50f)
+                        return;
+                    float distFactor = Mathf.Lerp(1f, 0.28f, Mathf.Clamp01(dist / Mathf.Max(maxR, 200f)));
+                    float mult = wi.nuclear ? 220f : (wi.bomb ? 110f : 85f);
+                    float opp = Mathf.Max(__result.opportunity, 45f) * mult * distFactor;
+                    float thr = Mathf.Max(__result.threat, 60f) * 16f;
+                    __result = new OpportunityThreat(opp, thr);
+                    return;
+                }
 
                 bool isPlayerNext = target == AC4Session.PlayerUnit;
 
@@ -376,42 +714,69 @@ namespace ArmoredCore4NO
         {
             static void Postfix(Unit searcher, List<WeaponStation> stationList, ref CombatAI.TargetSearchResults __result)
             {
-                if (searcher == null || stationList == null || stationList.Count == 0 || searcher.NetworkHQ == null)
+                var nextUnits = AC4NextUnit.ActiveNextUnits;
+                var afUnits = AC4ArmsFortUnit.ActiveAFs;
+                if ((nextUnits.Count == 0 && afUnits.Count == 0) || searcher == null || stationList == null || stationList.Count == 0)
                     return;
+                FactionHQ hq = searcher.NetworkHQ ?? searcher.MapHQ;
+                if (hq == null) return;
 
                 bool isGroundNaval = IsGroundOrNaval(searcher);
                 bool isAircraft = searcher is Aircraft;
                 if (!isGroundNaval && !isAircraft)
                     return;
 
-                AC4NextUnit bestNext = null;
+                float maxStationRange = 0f;
+                for (int i = 0; i < stationList.Count; i++)
+                {
+                    WeaponStation st = stationList[i];
+                    if (st == null || st.Ammo <= 0 || st.Cargo || st.WeaponInfo == null) continue;
+                    float r = st.WeaponInfo.targetRequirements.maxRange;
+                    if (r > maxStationRange) maxStationRange = r;
+                }
+                if (maxStationRange <= 0f) return;
+
+                float searchCap = isGroundNaval ? Mathf.Max(maxStationRange * 1.45f, 8000f) : 45000f;
+                GlobalPosition searcherPos = searcher.GlobalPosition();
+
+                Unit bestTarget = null;
                 WeaponStation bestStation = null;
                 float bestScore = 0f;
                 float bestOpp = 0f;
 
-                foreach (var nextU in EnumerateLiveNextUnits())
+                for (int n = 0; n < nextUnits.Count + afUnits.Count; n++)
                 {
-                    if (!IsHostileNext(searcher, nextU))
+                    Unit cand = n < nextUnits.Count ? (Unit)nextUnits[n] : afUnits[n - nextUnits.Count];
+                    if (!IsHostileModBossOrNext(searcher, cand))
                         continue;
 
-                    TrackingInfo track = searcher.NetworkHQ.GetTrackingData(nextU.persistentID);
+                    if (!FastMath.InRange(searcherPos, cand.GlobalPosition(), searchCap))
+                        continue;
+
+                    TrackingInfo track = hq.GetTrackingData(cand.persistentID);
                     if (track == null)
                         continue;
 
-                    float dist = FastMath.Distance(track.GetPosition(), searcher.GlobalPosition());
-                    if (isAircraft && dist > 42000f && __result.target != null)
+                    float dist = FastMath.Distance(track.GetPosition(), searcherPos);
+                    if (isAircraft && dist > 45000f && __result.target != null)
                         continue;
 
+                    bool isAf = cand is AC4ArmsFortUnit;
                     for (int i = 0; i < stationList.Count; i++)
                     {
                         WeaponStation st = stationList[i];
                         if (st == null || st.Ammo <= 0 || st.Cargo || st.WeaponInfo == null)
+                            continue;
+                        if (!isAf && st.WeaponInfo.nuclear)
+                            continue;
+                        if (dist > st.WeaponInfo.targetRequirements.maxRange * (isGroundNaval ? 1.35f : 1.5f))
                             continue;
                         if (st.WeaponInfo.energy && searcher.GetPowerSupply().GetCharge() < 0.4f)
                             continue;
 
                         OpportunityThreat ot = CombatAI.AnalyzeTarget(st, searcher, track, 0f, dist, isGroundNaval ? 1.25f : 1.5f);
                         float score = ot.opportunity * (1f + ot.threat) / Mathf.Max(dist, 50f);
+                        if (isAf) score *= 0.85f;
                         if (dist > st.WeaponInfo.targetRequirements.maxRange * 1.2f)
                             score *= 0.35f;
                         if (score > bestScore)
@@ -419,14 +784,14 @@ namespace ArmoredCore4NO
                             bestScore = score;
                             bestOpp = ot.opportunity;
                             bestStation = st;
-                            bestNext = nextU;
+                            bestTarget = cand;
                         }
                     }
                 }
 
-                if (bestNext != null && bestStation != null && (isGroundNaval || bestOpp > 0f))
+                if (bestTarget != null && bestStation != null && (isGroundNaval || bestOpp > 0f))
                 {
-                    __result = new CombatAI.TargetSearchResults(bestNext, bestStation, Mathf.Max(bestOpp, 100f), false);
+                    __result = new CombatAI.TargetSearchResults(bestTarget, bestStation, Mathf.Max(bestOpp, 100f), false);
                 }
             }
         }
@@ -436,38 +801,46 @@ namespace ArmoredCore4NO
         {
             static void Prefix(Turret __instance)
             {
-                if ((bool)(TurretOnlyDefensive?.GetValue(__instance) ?? false) || (bool)(TurretDisabled?.GetValue(__instance) ?? false))
+                var nextUnits = AC4NextUnit.ActiveNextUnits;
+                var afUnits = AC4ArmsFortUnit.ActiveAFs;
+                if (nextUnits.Count == 0 && afUnits.Count == 0) return;
+                if ((TurretOnlyDefensive != null && TurretOnlyDefensive(__instance)) || (TurretDisabled != null && TurretDisabled(__instance)))
+                    return;
+                if (TurretAttachedUnit == null || TurretPotentialTargets == null || TurretWeaponStations == null)
                     return;
 
-                Unit attached = TurretAttachedUnit?.GetValue(__instance) as Unit;
-                if (!IsGroundOrNaval(attached) || attached.NetworkHQ == null)
+                Unit attached = TurretAttachedUnit(__instance);
+                if (!IsGroundOrNaval(attached))
+                    return;
+                FactionHQ hq = attached.NetworkHQ ?? attached.MapHQ;
+                if (hq == null) return;
+
+                List<Unit> potential = TurretPotentialTargets(__instance);
+                WeaponStation[] stations = TurretWeaponStations(__instance);
+                if (potential == null || stations == null || stations.Length == 0 || stations[0] == null || stations[0].WeaponInfo == null)
                     return;
 
-                List<Unit> potential = TurretPotentialTargets?.GetValue(__instance) as List<Unit>;
-                if (potential == null)
-                    return;
+                float maxR = stations[0].WeaponInfo.targetRequirements.maxRange * 1.25f;
+                float maxRSqr = maxR * maxR;
+                FiringCone[] cones = TurretFiringCones != null ? TurretFiringCones(__instance) : null;
+                Vector3 turretPos = __instance.transform.position;
 
-                WeaponStation[] stations = TurretWeaponStations?.GetValue(__instance) as WeaponStation[];
-                if (stations == null || stations.Length == 0 || stations[0] == null || stations[0].WeaponInfo == null)
-                    return;
-
-                float maxR = stations[0].WeaponInfo.targetRequirements.maxRange * 1.2f;
-                FiringCone[] cones = TurretFiringCones?.GetValue(__instance) as FiringCone[];
-
-                foreach (var nextU in EnumerateLiveNextUnits())
+                for (int i = 0; i < nextUnits.Count + afUnits.Count; i++)
                 {
-                    if (!IsHostileNext(attached, nextU) || potential.Contains(nextU))
-                        continue;
-                    if (attached.NetworkHQ.GetTrackingData(nextU.persistentID) == null)
+                    Unit cand = i < nextUnits.Count ? (Unit)nextUnits[i] : afUnits[i - nextUnits.Count];
+                    if (!IsHostileModBossOrNext(attached, cand) || potential.Contains(cand))
                         continue;
 
-                    Vector3 targetVec = nextU.transform.position - __instance.transform.position;
-                    if (targetVec.magnitude > maxR)
+                    Vector3 aimPt = cand is AC4ArmsFortUnit afU ? afU.GetBestSubPartAimPoint(turretPos) : cand.transform.position;
+                    Vector3 targetVec = aimPt - turretPos;
+                    if (targetVec.sqrMagnitude > maxRSqr)
+                        continue;
+                    if (hq.GetTrackingData(cand.persistentID) == null)
                         continue;
                     if (cones != null && cones.Length > 0 && !FiringConeChecker.VectorWithinFiringCones(cones, targetVec, out _))
                         continue;
 
-                    potential.Add(nextU);
+                    potential.Add(cand);
                 }
             }
         }
@@ -477,36 +850,46 @@ namespace ArmoredCore4NO
         {
             static void Postfix(FireControl __instance)
             {
-                Unit attached = FcAttachedUnit?.GetValue(__instance) as Unit;
-                if (!IsGroundOrNaval(attached) || attached.NetworkHQ == null)
+                var nextUnits = AC4NextUnit.ActiveNextUnits;
+                var afUnits = AC4ArmsFortUnit.ActiveAFs;
+                if ((nextUnits.Count == 0 && afUnits.Count == 0) || FcAttachedUnit == null || FcRadar == null || FcAvailableTurrets == null)
                     return;
 
-                TargetDetector radar = FcRadar?.GetValue(__instance) as TargetDetector;
-                List<Turret> turrets = FcAvailableTurrets?.GetValue(__instance) as List<Turret>;
+                Unit attached = FcAttachedUnit(__instance);
+                if (!IsGroundOrNaval(attached))
+                    return;
+                FactionHQ hq = attached.NetworkHQ ?? attached.MapHQ;
+                if (hq == null) return;
+
+                TargetDetector radar = FcRadar(__instance);
+                List<Turret> turrets = FcAvailableTurrets(__instance);
                 if (radar == null || turrets == null || turrets.Count == 0)
                     return;
 
-                AC4NextUnit chosenNext = null;
+                GlobalPosition attPos = attached.GlobalPosition();
+                Unit chosenTarget = null;
                 float bestDist = float.MaxValue;
-                foreach (var nextU in EnumerateLiveNextUnits())
+                for (int i = 0; i < nextUnits.Count + afUnits.Count; i++)
                 {
-                    if (!IsHostileNext(attached, nextU))
+                    Unit cand = i < nextUnits.Count ? (Unit)nextUnits[i] : afUnits[i - nextUnits.Count];
+                    if (!IsHostileModBossOrNext(attached, cand))
                         continue;
-                    bool detected = radar.detectedTargets != null && radar.detectedTargets.Contains(nextU);
-                    if (!detected && attached.NetworkHQ.GetTrackingData(nextU.persistentID) == null)
+                    bool detected = radar.detectedTargets != null && radar.detectedTargets.Contains(cand);
+                    if (!detected && hq.GetTrackingData(cand.persistentID) == null)
                         continue;
-                    float d = FastMath.Distance(attached.GlobalPosition(), nextU.GlobalPosition());
-                    if (nextU == AC4Session.PlayerUnit) d *= 0.25f;
+                    float d = FastMath.Distance(attPos, cand.GlobalPosition());
+                    if (cand == AC4Session.PlayerUnit) d *= 0.25f;
+                    else if (cand is AC4ArmsFortUnit) d *= 0.55f;
                     if (d < bestDist)
                     {
                         bestDist = d;
-                        chosenNext = nextU;
+                        chosenTarget = cand;
                     }
                 }
-                if (chosenNext == null)
+                if (chosenTarget == null)
                     return;
 
-                float trueDist = FastMath.Distance(attached.GlobalPosition(), chosenNext.GlobalPosition());
+                float trueDist = FastMath.Distance(attPos, chosenTarget.GlobalPosition());
                 for (int i = 0; i < turrets.Count; i++)
                 {
                     Turret t = turrets[i];
@@ -514,9 +897,9 @@ namespace ArmoredCore4NO
                     WeaponStation[] stations = t.GetWeaponStations();
                     if (stations != null && stations.Length > 0 && stations[0] != null && stations[0].WeaponInfo != null)
                     {
-                        float maxR = stations[0].WeaponInfo.targetRequirements.maxRange * 1.2f;
+                        float maxR = stations[0].WeaponInfo.targetRequirements.maxRange * 1.25f;
                         if (trueDist <= maxR)
-                            t.SetTargetFromController(chosenNext);
+                            t.SetTargetFromController(chosenTarget);
                     }
                 }
             }
@@ -527,34 +910,43 @@ namespace ArmoredCore4NO
         {
             static void Postfix(ShipAI __instance)
             {
-                Ship ship = ShipAiShip?.GetValue(__instance) as Ship;
-                if (ship == null || ship.disabled || ship.NetworkHQ == null)
+                var nextUnits = AC4NextUnit.ActiveNextUnits;
+                var afUnits = AC4ArmsFortUnit.ActiveAFs;
+                if ((nextUnits.Count == 0 && afUnits.Count == 0) || ShipAiShip == null)
                     return;
 
-                AC4NextUnit chosenNext = null;
+                Ship ship = ShipAiShip(__instance);
+                if (ship == null || ship.disabled)
+                    return;
+                FactionHQ hq = ship.NetworkHQ ?? ship.MapHQ;
+                if (hq == null) return;
+
+                GlobalPosition shipPos = ship.GlobalPosition();
+                Unit chosenTarget = null;
                 float bestScore = 0f;
-                foreach (var nextU in EnumerateLiveNextUnits())
+                for (int i = 0; i < nextUnits.Count + afUnits.Count; i++)
                 {
-                    if (!IsHostileNext(ship, nextU)) continue;
-                    if (ship.NetworkHQ.GetTrackingData(nextU.persistentID) == null) continue;
-                    float d = Mathf.Max(100f, FastMath.Distance(ship.GlobalPosition(), nextU.GlobalPosition()));
-                    float score = (nextU == AC4Session.PlayerUnit ? 200000f : 60000f) / d;
+                    Unit cand = i < nextUnits.Count ? (Unit)nextUnits[i] : afUnits[i - nextUnits.Count];
+                    if (!IsHostileModBossOrNext(ship, cand)) continue;
+                    if (hq.GetTrackingData(cand.persistentID) == null) continue;
+                    float d = Mathf.Max(100f, FastMath.Distance(shipPos, cand.GlobalPosition()));
+                    float score = (cand == AC4Session.PlayerUnit ? 200000f : (cand is AC4ArmsFortUnit ? 140000f : 60000f)) / d;
                     if (score > bestScore)
                     {
                         bestScore = score;
-                        chosenNext = nextU;
+                        chosenTarget = cand;
                     }
                 }
-                if (chosenNext == null)
+                if (chosenTarget == null)
                     return;
 
                 for (int i = 0; i < ship.weaponStations.Count; i++)
                 {
                     WeaponStation st = ship.weaponStations[i];
-                    if (st != null && st.Ammo > 0 && st.WeaponInfo != null && st.WeaponInfo.targetRequirements.maxAltitude >= 2f)
+                    if (st != null && st.Ammo > 0 && st.WeaponInfo != null && (chosenTarget is AC4ArmsFortUnit || st.WeaponInfo.targetRequirements.maxAltitude >= 2f))
                     {
-                        ShipAiTarget?.SetValue(__instance, chosenNext);
-                        ShipAiPriority?.SetValue(__instance, 100000f);
+                        if (ShipAiTarget != null) ShipAiTarget(__instance) = chosenTarget;
+                        if (ShipAiPriority != null) ShipAiPriority(__instance) = 100000f;
                         return;
                     }
                 }
@@ -776,8 +1168,23 @@ namespace ArmoredCore4NO
                 targetPlayer = lp;
         }
 
+        private static float _lastAceSquadSpawnTime = -99f;
+
         private static bool AcesLaunchPrefix(Aircraft target, FactionHQ targetHQ, object chosen, float? distance, float? speed, bool skipIntro, List<Aircraft> units, bool huntAny, ref object __result)
         {
+            if (AC4Session.IsPiloting && AC4Session.PlayerUnit != null && !AC4Session.PlayerUnit.disabled
+                && chosen == null && targetHQ != null && targetHQ == AC4Session.PlayerFaction
+                && (Time.unscaledTime - _lastAceSquadSpawnTime) >= 75f)
+            {
+                float chance = AC4EnemyManager.CurrentDifficulty >= AC4Difficulty.Raven ? 0.32f : 0.22f;
+                if (UnityEngine.Random.value < chance)
+                {
+                    _lastAceSquadSpawnTime = Time.unscaledTime;
+                    int sqSize = AC4EnemyManager.CurrentDifficulty >= AC4Difficulty.Raven ? UnityEngine.Random.Range(3, 5) : UnityEngine.Random.Range(2, 4);
+                    AC4EnemyManager.SpawnAceSquadron(null, sqSize);
+                }
+            }
+
             if (target != null || !AC4Session.IsPiloting || AC4Session.PlayerUnit == null || AC4Session.PlayerUnit.disabled)
                 return true;
             if (targetHQ == null || targetHQ != AC4Session.PlayerFaction)

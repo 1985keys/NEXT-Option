@@ -68,15 +68,23 @@ namespace ArmoredCore4NO
             = new Dictionary<string, AC4AnimClip>(StringComparer.OrdinalIgnoreCase);
         public static Dictionary<string, AC4AnimClip> PartClips { get; private set; }
             = new Dictionary<string, AC4AnimClip>(StringComparer.OrdinalIgnoreCase);
+        public static Dictionary<string, AC4AnimClip> GruntClips { get; private set; }
+            = new Dictionary<string, AC4AnimClip>(StringComparer.OrdinalIgnoreCase);
+        public static Dictionary<string, AC4AnimClip> AFClips { get; private set; }
+            = new Dictionary<string, AC4AnimClip>(StringComparer.OrdinalIgnoreCase);
 
         // Also index part clips by meshId for fast open/close lookup
         public static Dictionary<string, Dictionary<int, AC4AnimClip>> PartClipsBySlot { get; private set; }
             = new Dictionary<string, Dictionary<int, AC4AnimClip>>(StringComparer.OrdinalIgnoreCase);
+        public static Dictionary<string, List<AC4AnimClip>> AFClipsByModel { get; private set; }
+            = new Dictionary<string, List<AC4AnimClip>>(StringComparer.OrdinalIgnoreCase);
 
         public static void LoadAll(string assetsDir)
         {
             MotionClips = AC4BinaryLoader.LoadAnimBank(System.IO.Path.Combine(assetsDir, "ac4_motions.bin"), "AC4A");
             PartClips = AC4BinaryLoader.LoadAnimBank(System.IO.Path.Combine(assetsDir, "part_anims.bin"), "AC4P");
+            GruntClips = AC4BinaryLoader.LoadAnimBank(System.IO.Path.Combine(assetsDir, "grunt_anims.bin"), "AC4G");
+            AFClips = AC4BinaryLoader.LoadAnimBank(System.IO.Path.Combine(assetsDir, "af_anims.bin"), "AC4F");
 
             PartClipsBySlot.Clear();
             foreach (var kv in PartClips)
@@ -88,7 +96,42 @@ namespace ArmoredCore4NO
                     PartClipsBySlot[mid] = slotMap = new Dictionary<int, AC4AnimClip>();
                 slotMap[kv.Value.clipId] = kv.Value;
             }
-            AC4Plugin.Log.LogInfo($"AC4 AnimBank loaded: {MotionClips.Count} full-body motions, {PartClips.Count} part open/close clips ({PartClipsBySlot.Count} animated parts).");
+
+            AFClipsByModel.Clear();
+            foreach (var kv in AFClips)
+            {
+                int sep = kv.Key.IndexOf(':');
+                if (sep <= 0) continue;
+                string mid = kv.Key.Substring(0, sep);
+                if (!AFClipsByModel.TryGetValue(mid, out var lst))
+                    AFClipsByModel[mid] = lst = new List<AC4AnimClip>();
+                lst.Add(kv.Value);
+            }
+            AC4Plugin.Log.LogInfo($"AC4 AnimBank loaded: {MotionClips.Count} full-body motions, {PartClips.Count} part open/close clips ({PartClipsBySlot.Count} animated parts), {GruntClips.Count} grunt clips, {AFClips.Count} AF clips.");
+        }
+
+        public static AC4AnimClip GetAFClip(string meshId, int clipId)
+        {
+            if (string.IsNullOrEmpty(meshId)) return null;
+            if (AFClips.TryGetValue($"{meshId}:{clipId}", out var c)) return c;
+            if (AFClips.TryGetValue($"{meshId}:0", out var idle)) return idle;
+            if (AFClipsByModel.TryGetValue(meshId, out var lst) && lst.Count > 0) return lst[0];
+            return null;
+        }
+
+        public static AC4AnimClip GetAFClipByOrdinal(string meshId, int ordinal)
+        {
+            if (string.IsNullOrEmpty(meshId) || !AFClipsByModel.TryGetValue(meshId, out var lst) || lst.Count == 0)
+                return null;
+            return lst[Mathf.Clamp(ordinal, 0, lst.Count - 1)];
+        }
+
+        public static AC4AnimClip GetGruntClip(string meshId, int clipId)
+        {
+            if (string.IsNullOrEmpty(meshId)) return null;
+            if (GruntClips.TryGetValue($"{meshId}:{clipId}", out var c)) return c;
+            if (GruntClips.TryGetValue($"{meshId}:0", out var idle)) return idle;
+            return null;
         }
 
         public static AC4AnimClip GetMotionClip(string motionBank, int ap2Id)

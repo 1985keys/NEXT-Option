@@ -456,6 +456,12 @@ namespace ArmoredCore4NO
         private float _landTimer;
         private float _obIgniteTimer;
         private bool _wasOb;
+        private float _airVelYSmooth;
+        private float _fallConfirmTimer;
+        private float _airBlendDamp;
+        private float _airLeanPitchSmooth;
+        private readonly Dictionary<string, Quaternion> _smoothBoneRots
+            = new Dictionary<string, Quaternion>(StringComparer.OrdinalIgnoreCase);
 
         // Quadruped procedural boost/QB/OB jet articulation
         private float _quadBoostBlend;
@@ -596,6 +602,7 @@ namespace ArmoredCore4NO
 
             _partChannels.Clear();
             _recoilPivotRestPos.Clear();
+            _smoothBoneRots.Clear();
 
             // Cache base-game AC4 upper-body weapon stance & magazine reload clips (armweaponaiminfo / ac_2)
             _aimClipNeutral = AC4AnimBank.GetMotionClip(handles.motionBank, 120) ?? AC4AnimBank.GetMotionClip(handles.motionBank, 0);
@@ -1049,12 +1056,23 @@ namespace ArmoredCore4NO
                 _lastDashDir2 = hVel2.normalized;
             _wasDashing = dashingNow;
 
-            // Vertical state hysteresis (prevents 36 <-> 56 flicker during bunnyhops/air boosts)
-            if (localVel.y > 11f || (boostInputDir.y > 0.25f && localVel.y > 4f)) _inAscendState = true;
-            else if (localVel.y < 3.5f) _inAscendState = false;
+            // Smoothed vertical & freefall state hysteresis (prevents chop/snap across ascend <-> glide <-> freefall <-> land)
+            _airVelYSmooth = Mathf.Lerp(_airVelYSmooth, localVel.y, 1f - Mathf.Exp(-dt * 8.5f));
+            if (_airVelYSmooth > 10.5f || (boostInputDir.y > 0.25f && _airVelYSmooth > 3.5f)) _inAscendState = true;
+            else if (_airVelYSmooth < 3.0f) _inAscendState = false;
 
-            if (localVel.y < -10f && hIn2.sqrMagnitude < 0.05f) _inFallState = true;
-            else if (localVel.y > -3.5f || hIn2.sqrMagnitude > 0.15f) _inFallState = false;
+            bool wantFall = !grounded && _airVelYSmooth < -9.5f && hIn2.sqrMagnitude < 0.08f && !overedBoost;
+            if (wantFall)
+            {
+                _fallConfirmTimer += dt;
+                if (_fallConfirmTimer >= 0.14f) _inFallState = true;
+            }
+            else
+            {
+                _fallConfirmTimer = 0f;
+                if (_airVelYSmooth > -3.5f || hIn2.sqrMagnitude > 0.16f || grounded)
+                    _inFallState = false;
+            }
 
             // 1. Resolve AC4 AcMotion ap2Id & category + blend time
             int targetAp2 = 0;
@@ -1271,7 +1289,9 @@ namespace ArmoredCore4NO
             }
             _blend = Mathf.MoveTowards(_blend, 1f, dt * _blendSpeed);
 
-            float leanPitch = Mathf.Clamp(localVel.z * 0.11f + boostInputDir.z * 5.0f, -14f, 16f);
+            float rawLeanPitch = Mathf.Clamp(localVel.z * 0.11f + boostInputDir.z * 5.0f - (!grounded ? Mathf.Clamp(-_airVelYSmooth * 0.28f, -4f, 10f) : 0f), -16f, 18f);
+            _airLeanPitchSmooth = Mathf.Lerp(_airLeanPitchSmooth, rawLeanPitch, 1f - Mathf.Exp(-dt * 11f));
+            float leanPitch = _airLeanPitchSmooth;
             float leanRoll = Mathf.Clamp(-localVel.x * 0.11f - boostInputDir.x * 6.5f, -16f, 16f);
 
             // Crisp banking during SideBoost (Left QB banks +Z Left, Right QB banks -Z Right; especially ac_2:133/134 air QB!)
@@ -1329,10 +1349,11 @@ namespace ArmoredCore4NO
                     _curClip.EvaluateBone(bn, _curTime, _curLoop, out Vector3 cPos, out Quaternion cRot);
                     if (_prevClip != null && _blend < 0.999f)
                     {
+                        float smoothBlend = Mathf.SmoothStep(0f, 1f, _blend);
                         _prevClip.EvaluateBone(bn, _prevTime, _prevLoop, out Vector3 pPos, out Quaternion pRot);
-                        rot = Quaternion.Slerp(pRot, cRot, _blend);
+                        rot = Quaternion.Slerp(pRot, cRot, smoothBlend);
                         if (bn == "center" || bn == "c_center" || bn == "k_center")
-                            rp = Vector3.Lerp(pPos, cPos, _blend);
+                            rp = Vector3.Lerp(pPos, cPos, smoothBlend);
                     }
                     else
                     {
@@ -1437,9 +1458,18 @@ namespace ArmoredCore4NO
                     rot = ApplyQuadLegBoostOffset(bn, rot, hSpd, speedRatio);
                 }
 
+                if (_airBlendDamp > 0f)
+                {
+                    float boneSmoothRate = (_curCat == AC4MotionCat.Fall || _curCat == AC4MotionCat.Ascend || _curCat == AC4MotionCat.Land) ? 13.5f : 18.0f;
+                    if (_smoothBoneRots.TryGetValue(bn, out var prevSmoothRot) && bladeTimer <= 0f)
+                        rot = Quaternion.Slerp(prevSmoothRot, rot, 1f - Mathf.Exp(-dt * boneSmoothRate));
+                }
+                _smoothBoneRots[bn] = rot;
+
                 tr.localPosition = rp;
                 tr.localRotation = rot;
             }
+            if (_airBlendDamp > 0f) _airBlendDamp = Mathf.Max(0f, _airBlendDamp - dt);
 
             // Apply weapon-class-calibrated barrel/pivot blowback
             ApplyPivotKick("arm_r", _recoilArmR * GetPivotKickScale(_armKindR));
@@ -1554,22 +1584,25 @@ namespace ArmoredCore4NO
                 case AC4MotionCat.DriftTurn:   return 0.14f;
                 case AC4MotionCat.OBStart:     return 0.14f;
                 case AC4MotionCat.OBCruise:    return 0.18f;
-                case AC4MotionCat.Jump:        return 0.12f;
-                case AC4MotionCat.Land:        return fromCat == AC4MotionCat.Dash || fromCat == AC4MotionCat.SideBoost ? 0.10f : 0.16f;
+                case AC4MotionCat.Jump:        return 0.16f;
+                case AC4MotionCat.Land:        return fromCat == AC4MotionCat.Fall ? 0.24f : (fromCat == AC4MotionCat.Dash || fromCat == AC4MotionCat.SideBoost ? 0.16f : 0.22f);
                 case AC4MotionCat.DashCutback: return 0.18f;
                 case AC4MotionCat.DashBrake:   return 0.20f;
                 case AC4MotionCat.FirstStep:   return 0.18f;
-                case AC4MotionCat.Walk:        return fromCat == AC4MotionCat.FirstStep ? 0.15f : 0.22f;
+                case AC4MotionCat.Walk:        return fromCat == AC4MotionCat.FirstStep ? 0.15f : 0.24f;
                 case AC4MotionCat.Dash:
-                    if (fromCat == AC4MotionCat.SideBoost) return 0.22f;
+                    if (fromCat == AC4MotionCat.Fall || fromCat == AC4MotionCat.Ascend) return 0.34f;
+                    if (fromCat == AC4MotionCat.SideBoost) return 0.24f;
                     if (fromCat == AC4MotionCat.DashBrake || fromCat == AC4MotionCat.DashCutback) return 0.22f;
                     if (fromCat == AC4MotionCat.Dash) return 0.20f;
                     return 0.30f;
                 case AC4MotionCat.Ascend:
-                case AC4MotionCat.Fall:        return fromCat == AC4MotionCat.SideBoost ? 0.24f : 0.28f;
+                    return fromCat == AC4MotionCat.Fall ? 0.38f : 0.30f;
+                case AC4MotionCat.Fall:
+                    return fromCat == AC4MotionCat.SideBoost ? 0.32f : 0.40f;
                 case AC4MotionCat.Idle:
                 default:
-                    if (fromCat == AC4MotionCat.Land || fromCat == AC4MotionCat.DashBrake) return 0.30f;
+                    if (fromCat == AC4MotionCat.Land || fromCat == AC4MotionCat.DashBrake) return 0.32f;
                     return 0.24f;
             }
         }
@@ -1579,6 +1612,12 @@ namespace ArmoredCore4NO
             var clip = AC4AnimBank.GetMotionClip(_h.motionBank, ap2Id);
             if (clip == null) return;
             if (!forceRestart && _curAp2Id == ap2Id && _curClip == clip) return;
+
+            if (cat == AC4MotionCat.Fall || cat == AC4MotionCat.Ascend || cat == AC4MotionCat.Land || cat == AC4MotionCat.Jump
+                || _curCat == AC4MotionCat.Fall || _curCat == AC4MotionCat.Ascend || !loop)
+            {
+                _airBlendDamp = Mathf.Max(_airBlendDamp, 0.42f);
+            }
 
             _prevClip = blendSeconds > 0.005f ? _curClip : null;
             _prevTime = _curTime;

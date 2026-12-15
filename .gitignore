@@ -12,3 +12,6 @@ __pycache__/
 
 # Mod runtime save
 save.json
+
+# Internal planning & decisions
+.internal/

@@ -1,0 +1,566 @@
+{
+  "categories": {
+    "combat_start": [
+      {
+        "cue": 8000000,
+        "file": "v_8000000.wav",
+        "text": "Commencing mission.",
+        "dur": 1.01
+      },
+      {
+        "cue": 8000010,
+        "file": "v_8000010.wav",
+        "text": "Commencing mission now.",
+        "dur": 1.27
+      },
+      {
+        "cue": 1600000,
+        "file": "v_1600000.wav",
+        "text": "Now commencing mission.",
+        "dur": 1.22
+      },
+      {
+        "cue": 233,
+        "file": "v_233.wav",
+        "text": "Let's begin!",
+        "dur": 0.81
+      },
+      {
+        "cue": 510102,
+        "file": "v_510102.wav",
+        "text": "Here we go!",
+        "dur": 0.8
+      }
+    ],
+    "enemy_next": [
+      {
+        "cue": 1700000,
+        "file": "v_1700000.wav",
+        "text": "Enemy Next confirmed.",
+        "dur": 1.41
+      },
+      {
+        "cue": 900520,
+        "file": "v_900520.wav",
+        "text": "Enemy Nexts identified.",
+        "dur": 1.45
+      },
+      {
+        "cue": 900511,
+        "file": "v_900511.wav",
+        "text": "Both enemy Nexts are headed this way!",
+        "dur": 1.87
+      },
+      {
+        "cue": 2200020,
+        "file": "v_2200020.wav",
+        "text": "Enemy craft confirmed! It's a new-type Next!",
+        "dur": 2.83
+      },
+      {
+        "cue": 8000690,
+        "file": "v_8000690.wav",
+        "text": "Incoming message from enemy Next.",
+        "dur": 1.75
+      }
+    ],
+    "ace_squadron": [
+      {
+        "cue": 900510,
+        "file": "v_900510.wav",
+        "text": "Enemy reinforcements? Is that a Next?! No, two!!",
+        "dur": 3.78
+      },
+      {
+        "cue": 510100,
+        "file": "v_510100.wav",
+        "text": "Anatolia's mercenary... You're that Raven.",
+        "dur": 3.43
+      },
+      {
+        "cue": 800530,
+        "file": "v_800530.wav",
+        "text": "This is the Raven hero?",
+        "dur": 2.74
+      },
+      {
+        "cue": 441,
+        "file": "v_441.wav",
+        "text": "I see Ravens are not to be underestimated.",
+        "dur": 2.77
+      },
+      {
+        "cue": 3100120,
+        "file": "v_3100120.wav",
+        "text": "Raven...",
+        "dur": 0.73
+      }
+    ],
+    "enemy_grunt": [
+      {
+        "cue": 700500,
+        "file": "v_700500.wav",
+        "text": "Normal activation confirmed.",
+        "dur": 1.54
+      },
+      {
+        "cue": 700510,
+        "file": "v_700510.wav",
+        "text": "Further Normal activation confirmed.",
+        "dur": 2.0
+      },
+      {
+        "cue": 100502,
+        "file": "v_100502.wav",
+        "text": "We're probably looking at flight-capable Normals.",
+        "dur": 2.39
+      },
+      {
+        "cue": 8000040,
+        "file": "v_8000040.wav",
+        "text": "Enemy reinforcements confirmed.",
+        "dur": 1.69
+      },
+      {
+        "cue": 8000020,
+        "file": "v_8000020.wav",
+        "text": "Target squad confirmed. Eliminate them.",
+        "dur": 2.0
+      },
+      {
+        "cue": 900501,
+        "file": "v_900501.wav",
+        "text": "It's a mixed battalion of Normals and combat choppers.",
+        "dur": 2.85
+      }
+    ],
+    "missile_alert": [
+      {
+        "cue": 800120,
+        "file": "v_800120.wav",
+        "text": "Enemy missile launch confirmed!",
+        "dur": 1.59
+      },
+      {
+        "cue": 3000090,
+        "file": "v_3000090.wav",
+        "text": "Enemy missiles fired.",
+        "dur": 1.32
+      },
+      {
+        "cue": 300070,
+        "file": "v_300070.wav",
+        "text": "Massive enemy missile barrage.",
+        "dur": 1.65
+      }
+    ],
+    "pa_weak": [
+      {
+        "cue": 8000260,
+        "file": "v_8000260.wav",
+        "text": "Primal Armor weakened!",
+        "dur": 1.1
+      },
+      {
+        "cue": 1600060,
+        "file": "v_1600060.wav",
+        "text": "Your Primal Armor has been weakened.",
+        "dur": 1.56
+      }
+    ],
+    "pa_down": [
+      {
+        "cue": 8000270,
+        "file": "v_8000270.wav",
+        "text": "Primal Armor failure!",
+        "dur": 1.15
+      },
+      {
+        "cue": 1600070,
+        "file": "v_1600070.wav",
+        "text": "Primal Armor failure!",
+        "dur": 1.12
+      }
+    ],
+    "ap_50": [
+      {
+        "cue": 8000280,
+        "file": "v_8000280.wav",
+        "text": "AP is down 50%!",
+        "dur": 1.65
+      },
+      {
+        "cue": 8000340,
+        "file": "v_8000340.wav",
+        "text": "Craft damage at 50% of tolerances.",
+        "dur": 2.1
+      },
+      {
+        "cue": 8000061,
+        "file": "v_8000061.wav",
+        "text": "You're taking too much fire.",
+        "dur": 1.17
+      }
+    ],
+    "ap_30": [
+      {
+        "cue": 8000290,
+        "file": "v_8000290.wav",
+        "text": "AP is down 70%!",
+        "dur": 1.5
+      },
+      {
+        "cue": 8000310,
+        "file": "v_8000310.wav",
+        "text": "Damage to your craft is spreading!",
+        "dur": 1.59
+      },
+      {
+        "cue": 8000530,
+        "file": "v_8000530.wav",
+        "text": "You've taken massive damage!",
+        "dur": 1.35
+      }
+    ],
+    "ap_10": [
+      {
+        "cue": 8000300,
+        "file": "v_8000300.wav",
+        "text": "AP down to 10%!",
+        "dur": 1.5
+      },
+      {
+        "cue": 8000360,
+        "file": "v_8000360.wav",
+        "text": "Craft damage 90%! You can't take any more!",
+        "dur": 2.6
+      },
+      {
+        "cue": 8000370,
+        "file": "v_8000370.wav",
+        "text": "Pull out!",
+        "dur": 0.65
+      }
+    ],
+    "emp_hack": [
+      {
+        "cue": 1300061,
+        "file": "v_1300061.wav",
+        "text": "The enemy has engaged ECM, as our reports predicted.",
+        "dur": 3.35
+      },
+      {
+        "cue": 300030,
+        "file": "v_300030.wav",
+        "text": "Heat from the explosions is throwing enemy missiles off kilter!",
+        "dur": 3.14
+      },
+      {
+        "cue": 1300081,
+        "file": "v_1300081.wav",
+        "text": "Your radar is back on line.",
+        "dur": 1.53
+      },
+      {
+        "cue": 8000700,
+        "file": "v_8000700.wav",
+        "text": "Intercepted enemy communiqu\u00e9.",
+        "dur": 1.62
+      }
+    ],
+    "assault_armor": [
+      {
+        "cue": 400073,
+        "file": "v_400073.wav",
+        "text": "All Primal Armor in the blast radius are temporarily neutralized. Be careful!",
+        "dur": 4.15
+      },
+      {
+        "cue": 1900101,
+        "file": "v_1900101.wav",
+        "text": "Engage Primal Armor!",
+        "dur": 1.46
+      }
+    ],
+    "overed_boost": [
+      {
+        "cue": 2000351,
+        "file": "v_2000351.wav",
+        "text": "Overboost engaged--it's fast!",
+        "dur": 2.04
+      }
+    ],
+    "kill_next": [
+      {
+        "cue": 8000710,
+        "file": "v_8000710.wav",
+        "text": "Enemy Next destroyed.",
+        "dur": 1.42
+      },
+      {
+        "cue": 8000720,
+        "file": "v_8000720.wav",
+        "text": "Enemy Next destruction confirmed.",
+        "dur": 1.94
+      },
+      {
+        "cue": 300006,
+        "file": "v_300006.wav",
+        "text": "Enemy Next has ceased all activity.",
+        "dur": 2.11
+      },
+      {
+        "cue": 3000110,
+        "file": "v_3000110.wav",
+        "text": "New-type enemy Next destroyed!",
+        "dur": 2.09
+      }
+    ],
+    "kill_grunt": [
+      {
+        "cue": 900040,
+        "file": "v_900040.wav",
+        "text": "Enemy Normal destroyed.",
+        "dur": 1.42
+      },
+      {
+        "cue": 1300030,
+        "file": "v_1300030.wav",
+        "text": "Target destroyed.",
+        "dur": 1.05
+      },
+      {
+        "cue": 900050,
+        "file": "v_900050.wav",
+        "text": "Objective destroyed.",
+        "dur": 1.43
+      },
+      {
+        "cue": 8000050,
+        "file": "v_8000050.wav",
+        "text": "All enemy targets terminated.",
+        "dur": 1.5
+      }
+    ],
+    "friendly_fire": [
+      {
+        "cue": 8000570,
+        "file": "v_8000570.wav",
+        "text": "That's an ally unit! Hold your fire!",
+        "dur": 1.77
+      }
+    ],
+    "af_spawn_sol_dios": [
+      {
+        "cue": 400000,
+        "file": "v_400000.wav",
+        "text": "Enemy behemoth Sol Dios sighted.",
+        "dur": 2.49
+      },
+      {
+        "cue": 400031,
+        "file": "v_400031.wav",
+        "text": "Take down those Sol Dios, pronto!",
+        "dur": 2.09
+      },
+      {
+        "cue": 1400092,
+        "file": "v_1400092.wav",
+        "text": "Multiple Fermi aerial fortresses confirmed. Be careful.",
+        "dur": 3.66
+      }
+    ],
+    "af_sol_dios_open": [
+      {
+        "cue": 400060,
+        "file": "v_400060.wav",
+        "text": "Energy spike detected! Opening shields to use the Sol Dios cannon!",
+        "dur": 4.03
+      },
+      {
+        "cue": 400062,
+        "file": "v_400062.wav",
+        "text": "Take out the exposed cannon before it fires!",
+        "dur": 2.62
+      }
+    ],
+    "af_spawn_aerial": [
+      {
+        "cue": 1405001,
+        "file": "v_1405001.wav",
+        "text": "Your objective is the Fermi aerial fortress.",
+        "dur": 2.67
+      },
+      {
+        "cue": 2400112,
+        "file": "v_2400112.wav",
+        "text": "Interior aerial fortresses?!",
+        "dur": 2.0
+      },
+      {
+        "cue": 1100100,
+        "file": "v_1100100.wav",
+        "text": "Enemy signature confirmed... it's huge!",
+        "dur": 2.67
+      }
+    ],
+    "af_spawn_generic": [
+      {
+        "cue": 1100101,
+        "file": "v_1100101.wav",
+        "text": "Mobile fortress--no, fortresses!",
+        "dur": 2.96
+      },
+      {
+        "cue": 2100150,
+        "file": "v_2100150.wav",
+        "text": "That's your target... It's HUGE!",
+        "dur": 2.02
+      },
+      {
+        "cue": 2400111,
+        "file": "v_2400111.wav",
+        "text": "It's...it's huge!",
+        "dur": 1.82
+      },
+      {
+        "cue": 3500000,
+        "file": "v_3500000.wav",
+        "text": "Massive weapon closing rapidly.",
+        "dur": 1.76
+      }
+    ],
+    "af_spawn_wandering": [
+      {
+        "cue": 1300112,
+        "file": "v_1300112.wav",
+        "text": "This... This isn't right. Exercise extreme caution.",
+        "dur": 4.11
+      },
+      {
+        "cue": 2100501,
+        "file": "v_2100501.wav",
+        "text": "Its capabilities are unknown. Exercise extreme caution.",
+        "dur": 3.48
+      },
+      {
+        "cue": 1900501,
+        "file": "v_1900501.wav",
+        "text": "Enemy reinforcements confirmed--a large pack of mobile fortresses!",
+        "dur": 3.98
+      }
+    ],
+    "af_cannon_warning": [
+      {
+        "cue": 1000010,
+        "file": "v_1000010.wav",
+        "text": "Cannon fire incoming.",
+        "dur": 1.15
+      },
+      {
+        "cue": 1000250,
+        "file": "v_1000250.wav",
+        "text": "Cannon fire from up ahead. Multiple shots!",
+        "dur": 2.35
+      },
+      {
+        "cue": 1400041,
+        "file": "v_1400041.wav",
+        "text": "Watch out for the large-model laser cannon.",
+        "dur": 2.17
+      },
+      {
+        "cue": 1100102,
+        "file": "v_1100102.wav",
+        "text": "Look out for high-powered weaponry.",
+        "dur": 1.47
+      },
+      {
+        "cue": 510031,
+        "file": "v_510031.wav",
+        "text": "The enemy's energy cannon is extremely powerful!",
+        "dur": 2.65
+      }
+    ],
+    "af_armor_immune": [
+      {
+        "cue": 3500190,
+        "file": "v_3500190.wav",
+        "text": "That weapon's Primal Armor is extremely high-output.",
+        "dur": 2.98
+      },
+      {
+        "cue": 1500031,
+        "file": "v_1500031.wav",
+        "text": "Massive Kojima reaction detected in its subterranean core!",
+        "dur": 3.34
+      }
+    ],
+    "af_weakpoint": [
+      {
+        "cue": 2100160,
+        "file": "v_2100160.wav",
+        "text": "The objective's core is in the chest.",
+        "dur": 2.01
+      },
+      {
+        "cue": 3000060,
+        "file": "v_3000060.wav",
+        "text": "Shock detected within Exavil's core facility!",
+        "dur": 2.61
+      },
+      {
+        "cue": 3500180,
+        "file": "v_3500180.wav",
+        "text": "The massive weapon is slowing!",
+        "dur": 1.65
+      }
+    ],
+    "af_part_break": [
+      {
+        "cue": 1000030,
+        "file": "v_1000030.wav",
+        "text": "All fortress fixed cannons silenced.",
+        "dur": 2.06
+      },
+      {
+        "cue": 1500060,
+        "file": "v_1500060.wav",
+        "text": "Core Primal Armor weakened.",
+        "dur": 1.64
+      },
+      {
+        "cue": 2100020,
+        "file": "v_2100020.wav",
+        "text": "Massive weapon destroyed.",
+        "dur": 1.64
+      }
+    ],
+    "af_destroyed": [
+      {
+        "cue": 3500120,
+        "file": "v_3500120.wav",
+        "text": "Massive weapon destroyed!",
+        "dur": 1.51
+      },
+      {
+        "cue": 400080,
+        "file": "v_400080.wav",
+        "text": "Sol Dios destroyed.",
+        "dur": 1.59
+      },
+      {
+        "cue": 400050,
+        "file": "v_400050.wav",
+        "text": "All Sol Dios units defeated.",
+        "dur": 2.15
+      },
+      {
+        "cue": 1405010,
+        "file": "v_1405010.wav",
+        "text": "The Fermi aerial fortress has gone silent.",
+        "dur": 2.37
+      }
+    ]
+  }
+}

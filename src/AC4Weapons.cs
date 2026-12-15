@@ -72,6 +72,17 @@ namespace ArmoredCore4NO
         public bool IsRocket => part?.weapon != null && part.subCategory.Contains("ROCKET");
         public bool IsFlare => part?.weapon != null && (part.subCategory.Contains("FLARE") || part.weapon.dispType == "FLARE");
         public bool IsRailgun => part?.weapon != null && part.subCategory.Contains("RAIL");
+        public bool IsEmpCapable
+        {
+            get
+            {
+                if (part == null) return false;
+                string sc = (part.subCategory ?? "").ToUpperInvariant();
+                string nm = (part.name ?? "").ToUpperInvariant();
+                return sc.Contains("ECM") || sc.Contains("EMP") || sc.Contains("SHOCK") || sc.Contains("AMPLIFIER") || sc.Contains("JAM")
+                    || nm.Contains("ECM") || nm.Contains("EMP");
+            }
+        }
         public AC4WeaponProfile Profile { get; internal set; }
 
         public bool IsHeavy => IsBlade || IsFlare || IsRailgun || IsRocket
@@ -124,6 +135,12 @@ namespace ArmoredCore4NO
 
         private static readonly RaycastHit[] _weaponRayHits = new RaycastHit[32];
         private static readonly List<Unit> _unitScratch = new List<Unit>(128);
+        private static readonly Dictionary<int, (Unit sender, float until)> _hijackedNoMissiles = new Dictionary<int, (Unit, float)>();
+        private static readonly List<int> _hijackPrune = new List<int>(16);
+
+        public static bool EmpAutoInterceptEnabled { get; set; } = true;
+        public float EmpHackCooldown { get; private set; }
+        public bool HasEmpShoulder => slotShoulder != null && slotShoulder.IsEmpCapable;
 
         public void Init(AC4AssemblyHandles h, AC4Animator anim, AC4Resources res, AC4FCS fcs, AC4Motor motor, AC4Loadout lo, AC4Specs specs = null)
         {
@@ -167,18 +184,44 @@ namespace ArmoredCore4NO
 
         public void Step(float dt, bool playerControlled)
         {
-            bool inputOpen = playerControlled && !AC4GarageUI.IsOpen;
+            bool inputOpen = playerControlled && !AC4GarageUI.IsOpen && !AC4BossIntro.IsActive;
             bool holdR = inputOpen && (Input.GetMouseButton(0) || Input.GetKey(KeyCode.F));
             bool holdL = inputOpen && Input.GetMouseButton(1);
             bool holdBR = inputOpen && (Input.GetKey(KeyCode.Alpha1) || Input.GetKey(KeyCode.Q));
             bool holdBL = inputOpen && (Input.GetKey(KeyCode.Alpha2) || Input.GetKey(KeyCode.E));
             bool holdSh = inputOpen && (Input.GetKey(KeyCode.Alpha3) || Input.GetKey(KeyCode.R));
 
+            if (EmpHackCooldown > 0f)
+                EmpHackCooldown = Mathf.Max(0f, EmpHackCooldown - dt);
+
+            if (HasEmpShoulder)
+            {
+                if (inputOpen && Input.GetKeyDown(KeyCode.H))
+                {
+                    EmpAutoInterceptEnabled = !EmpAutoInterceptEnabled;
+                    AC4SfxBank.Play2D("se_fe", EmpAutoInterceptEnabled ? 1 : 2, 0.5f);
+                    AC4Session.SetToast($"EMP RETURN-TO-SENDER: {(EmpAutoInterceptEnabled ? "ARMED [H / R]" : "MANUAL [R]")}", 2.2f);
+                }
+
+                bool triggerEmp = holdSh && EmpHackCooldown <= 0f;
+                if (!triggerEmp && inputOpen && EmpAutoInterceptEnabled && EmpHackCooldown <= 0f && HasCloseIncomingHostileMissile(260f))
+                    triggerEmp = true;
+
+                if (triggerEmp && _res != null && _res.ConsumeEN(4800f))
+                {
+                    EmpHackCooldown = 7.5f;
+                    if (slotShoulder != null) slotShoulder.cooldown = 7.5f;
+                    _anim?.TriggerWeaponFire("shoulder", true, false, true, 0.8f, AC4WeaponAnimKind.Flare);
+                    ExecuteEmpMissileHack(950f);
+                }
+            }
+
             TickSlot(slotArmR, dt, holdR);
             TickSlot(slotArmL, dt, holdL);
             TickSlot(slotBackR, dt, holdBR);
             TickSlot(slotBackL, dt, holdBL);
-            TickSlot(slotShoulder, dt, holdSh);
+            if (!HasEmpShoulder)
+                TickSlot(slotShoulder, dt, holdSh);
 
             if (_anim != null)
             {
@@ -422,7 +465,7 @@ namespace ArmoredCore4NO
                         var h = _weaponRayHits[i];
                         if (h.collider == null || h.collider.transform.IsChildOf(transform)) continue;
                         var uHit = h.collider.GetComponentInParent<Unit>();
-                        if (uHit == null || AC4Session.IsSelfOrAlly(uHit)) continue;
+                        if (uHit == null || !AC4Session.IsTargetableHostile(uHit)) continue;
                         if (h.distance < bestUnitDist)
                         {
                             bestUnitDist = h.distance;
@@ -444,12 +487,15 @@ namespace ArmoredCore4NO
                     hitNormal = bestHit.normal;
                     hitArmor = bestHit.collider.GetComponentInParent<IDamageable>() != null;
                     ApplyDamageToHit(bestHit.collider, end, dmg, (isKojima || isPlasma) ? paBlast * 0.5f : 0f, prof.Penetration > 0f ? prof.Penetration : w.damagePen * 0.05f, AC4Session.PlayerUnitId);
-                    if (prof.BlastRadius > 1f && UnitRegistry.allUnits != null)
+                    if (prof.BlastRadius > 1f)
                     {
                         Unit directUnit = bestHit.collider.GetComponentInParent<Unit>();
                         float rSqr = prof.BlastRadius * prof.BlastRadius;
                         _unitScratch.Clear();
-                        _unitScratch.AddRange(UnitRegistry.allUnits);
+                        if (NetworkSceneSingleton<LevelInfo>.i != null)
+                            BattlefieldGrid.GetUnitsInRangeNonAlloc(end.ToGlobalPosition(), prof.BlastRadius + 20f, _unitScratch);
+                        else if (UnitRegistry.allUnits != null)
+                            _unitScratch.AddRange(UnitRegistry.allUnits);
                         for (int i = 0; i < _unitScratch.Count; i++)
                         {
                             var u = _unitScratch[i];
@@ -460,6 +506,7 @@ namespace ArmoredCore4NO
                             ApplyUnitAreaDamage(u, 0f, dmg * 0.65f * fall, dmg * 0.25f * fall, paBlast * fall, AC4Session.PlayerUnitId);
                         }
                         _unitScratch.Clear();
+                        ApplyExplosionToAfSubParts(end, prof.BlastRadius, 0f, dmg * 0.65f, dmg * 0.25f, paBlast, AC4Session.PlayerUnitId, bestHit.collider);
                     }
                     if (!isKojima && !isPlasma)
                     {
@@ -639,36 +686,41 @@ namespace ArmoredCore4NO
                 _motor.velocity = lungeDir * 95f;
             }
 
-            if (UnitRegistry.allUnits != null)
-            {
-                Vector3 center = transform.position + transform.forward * (range * 0.45f) + Vector3.up * 5f;
-                float hitRadius = range * 0.75f;
-                float hitRadiusSqr = hitRadius * hitRadius;
-                float dmg = prof.Damage;
-                PersistentID dealerId = AC4Session.PlayerUnitId;
-                _unitScratch.Clear();
+            Vector3 center = transform.position + transform.forward * (range * 0.45f) + Vector3.up * 5f;
+            float hitRadius = range * 0.75f;
+            float hitRadiusSqr = hitRadius * hitRadius;
+            float dmg = prof.Damage;
+            PersistentID dealerId = AC4Session.PlayerUnitId;
+            _unitScratch.Clear();
+            if (NetworkSceneSingleton<LevelInfo>.i != null)
+                BattlefieldGrid.GetUnitsInRangeNonAlloc(center.ToGlobalPosition(), hitRadius + 20f, _unitScratch);
+            else if (UnitRegistry.allUnits != null)
                 _unitScratch.AddRange(UnitRegistry.allUnits);
-                for (int i = 0; i < _unitScratch.Count; i++)
-                {
-                    var u = _unitScratch[i];
-                    if (u == null || (u.transform.position - center).sqrMagnitude > hitRadiusSqr || AC4Session.IsSelfOrAlly(u)) continue;
-                    ApplyUnitAreaDamage(u, dmg, 0f, 0f, Mathf.Max(dmg * 0.5f, prof.PaBonusDamage), dealerId);
-                    AC4VfxBank.SpawnExplosion(u.transform.position, 1.6f, c, Vector3.up, true);
-                }
-                _unitScratch.Clear();
+            for (int i = 0; i < _unitScratch.Count; i++)
+            {
+                var u = _unitScratch[i];
+                if (u == null || (u.transform.position - center).sqrMagnitude > hitRadiusSqr || AC4Session.IsSelfOrAlly(u)) continue;
+                ApplyUnitAreaDamage(u, dmg, 0f, 0f, Mathf.Max(dmg * 0.5f, prof.PaBonusDamage), dealerId);
+                AC4VfxBank.SpawnExplosion(u.transform.position, 1.6f, c, Vector3.up, true);
             }
+            _unitScratch.Clear();
+            ApplyExplosionToAfSubParts(center, hitRadius, dmg, 0f, 0f, Mathf.Max(dmg * 0.5f, prof.PaBonusDamage), dealerId, null);
         }
 
         public void DeployBuiltInFlares()
         {
             Vector3 shipVel = _motor != null ? _motor.velocity : Vector3.zero;
-            for (int i = 0; i < 8; i++)
+            Vector3 orig = transform.position + Vector3.up * 6f;
+            if (!AC4VfxBank.SpawnNativeFlares(AC4Session.PlayerUnit, transform, orig, shipVel, 8))
             {
-                Vector3 side = ((i & 1) == 0 ? transform.right : -transform.right) + transform.up * UnityEngine.Random.Range(0.25f, 0.75f) - transform.forward * 0.45f;
-                var flGo = new GameObject("AC4_BuiltinFlare");
-                flGo.transform.position = transform.position + Vector3.up * 6f;
-                var p = flGo.AddComponent<AC4Projectile>();
-                p.InitKinetic(transform, shipVel * 0.55f + side.normalized * UnityEngine.Random.Range(32f, 56f), 0f, 0f, 0f, new Color(1f, 0.90f, 0.42f), false, 2.5f, null);
+                for (int i = 0; i < 8; i++)
+                {
+                    Vector3 side = ((i & 1) == 0 ? transform.right : -transform.right) + transform.up * UnityEngine.Random.Range(0.25f, 0.75f) - transform.forward * 0.45f;
+                    var flGo = new GameObject("AC4_BuiltinFlare");
+                    flGo.transform.position = orig;
+                    var p = flGo.AddComponent<AC4Projectile>();
+                    p.InitKinetic(transform, shipVel * 0.55f + side.normalized * UnityEngine.Random.Range(32f, 56f), 0f, 0f, 0f, new Color(1f, 0.90f, 0.42f), false, 2.5f, null);
+                }
             }
             AC4Session.PlayerUnit?.TriggerPlayerFlares(2.8f);
             AC4SfxBank.PlayCue("se_weapon", 1, transform.position, 0.72f, 1.0f, 35f, 900f, 0f, is2D: _motor == AC4Session.PlayerMotor);
@@ -677,22 +729,179 @@ namespace ArmoredCore4NO
         private void DeployFlares(AC4WeaponSlotState st)
         {
             int cnt = Mathf.Clamp(AC4WeaponProfiles.UnpackCount(st.part.weapon.onceCnt), 4, 16);
-            for (int i = 0; i < cnt; i++)
+            Vector3 shipVel = _motor != null ? _motor.velocity : Vector3.zero;
+            Vector3 orig = transform.position + Vector3.up * 6f;
+            if (!AC4VfxBank.SpawnNativeFlares(AC4Session.PlayerUnit, transform, orig, shipVel, cnt))
             {
-                Vector3 side = ((i & 1) == 0 ? transform.right : -transform.right) + transform.up * UnityEngine.Random.Range(0.2f, 0.7f) - transform.forward * 0.35f;
-                var flGo = new GameObject("AC4_Flare");
-                flGo.transform.position = transform.position + Vector3.up * 6f;
-                var p = flGo.AddComponent<AC4Projectile>();
-                p.InitKinetic(transform, side.normalized * UnityEngine.Random.Range(28f, 52f), 0f, 0f, 0f, new Color(1f, 0.9f, 0.45f), false, 2.4f, st.part);
+                for (int i = 0; i < cnt; i++)
+                {
+                    Vector3 side = ((i & 1) == 0 ? transform.right : -transform.right) + transform.up * UnityEngine.Random.Range(0.2f, 0.7f) - transform.forward * 0.35f;
+                    var flGo = new GameObject("AC4_Flare");
+                    flGo.transform.position = orig;
+                    var p = flGo.AddComponent<AC4Projectile>();
+                    p.InitKinetic(transform, side.normalized * UnityEngine.Random.Range(28f, 52f), 0f, 0f, 0f, new Color(1f, 0.9f, 0.45f), false, 2.4f, st.part);
+                }
             }
             st.ammo = Mathf.Max(0, st.ammo - 1);
             AC4Session.PlayerUnit?.TriggerPlayerFlares(2.6f);
             AC4SfxBank.PlayCue("se_weapon", st.part.weapon.shootSe > 0 ? st.part.weapon.shootSe : 1, transform.position, 0.8f);
         }
 
+        public static bool TryGetHijackedAim(Missile m, out Vector3 aimPos, out Vector3 aimVel)
+        {
+            aimPos = default;
+            aimVel = default;
+            if (m == null || _hijackedNoMissiles.Count == 0) return false;
+            int id = m.GetInstanceID();
+            if (!_hijackedNoMissiles.TryGetValue(id, out var info)) return false;
+            if (Time.time > info.until || info.sender == null || info.sender.disabled || info.sender.Networkdisabled)
+            {
+                _hijackedNoMissiles.Remove(id);
+                return false;
+            }
+            aimPos = AC4FCS.GetTargetAimPoint(info.sender);
+            aimVel = AC4FCS.GetUnitVelocity(info.sender);
+            return true;
+        }
+
+        private bool HasCloseIncomingHostileMissile(float radius)
+        {
+            Vector3 me = transform.position + Vector3.up * 5f;
+            float rSqr = radius * radius;
+            if (AC4Projectile.HasHostileMissileNear(me, AC4Session.PlayerUnitId, rSqr))
+                return true;
+
+            if (UnitRegistry.allUnits != null && AC4Session.PlayerUnit != null)
+            {
+                for (int i = 0; i < UnitRegistry.allUnits.Count; i++)
+                {
+                    if (UnitRegistry.allUnits[i] is Missile m && !m.disabled && m.targetID == AC4Session.PlayerUnitId)
+                    {
+                        if ((m.transform.position - me).sqrMagnitude <= rSqr)
+                            return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        private Unit FindNearestHostileForEmp(Vector3 fromPos)
+        {
+            Unit best = _fcs != null ? _fcs.primaryTarget : null;
+            if (best != null && AC4Session.IsTargetableHostile(best)) return best;
+            if (UnitRegistry.allUnits == null) return null;
+            float bestD = float.MaxValue;
+            for (int i = 0; i < UnitRegistry.allUnits.Count; i++)
+            {
+                var u = UnitRegistry.allUnits[i];
+                if (!AC4Session.IsTargetableHostile(u)) continue;
+                float d = (u.transform.position - fromPos).sqrMagnitude;
+                if (d < bestD) { bestD = d; best = u; }
+            }
+            return best;
+        }
+
+        private void ExecuteEmpMissileHack(float radius)
+        {
+            Vector3 center = transform.position + Vector3.up * 5.2f;
+            float rSqr = radius * radius;
+            int hacked = 0;
+            Color empCol = new Color(0.25f, 0.90f, 1.0f);
+
+            // Prune expired hijacks
+            if (_hijackedNoMissiles.Count > 0)
+            {
+                float now = Time.time;
+                _hijackPrune.Clear();
+                foreach (var kv in _hijackedNoMissiles)
+                    if (kv.Value.sender == null || now > kv.Value.until) _hijackPrune.Add(kv.Key);
+                for (int i = 0; i < _hijackPrune.Count; i++) _hijackedNoMissiles.Remove(_hijackPrune[i]);
+            }
+
+            // 1. Hijack mod AC4Projectile missiles
+            hacked += AC4Projectile.HijackHostileMissilesNear(center, rSqr, transform, AC4Session.PlayerUnitId, empCol);
+
+            // 2. Hijack Nuclear Option native Missiles
+            if (UnitRegistry.allUnits != null)
+            {
+                FactionHQ playerHq = AC4Session.PlayerFaction;
+                for (int i = 0; i < UnitRegistry.allUnits.Count; i++)
+                {
+                    if (!(UnitRegistry.allUnits[i] is Missile m) || m == null || m.disabled)
+                        continue;
+                    if (m.ownerID == AC4Session.PlayerUnitId)
+                        continue;
+                    if ((m.transform.position - center).sqrMagnitude > rSqr)
+                        continue;
+
+                    Unit origSender = m.owner;
+                    if (origSender == null && m.ownerID.IsValid)
+                        UnitRegistry.TryGetUnit(m.ownerID, out origSender);
+                    if (origSender == null || !AC4Session.IsTargetableHostile(origSender))
+                        origSender = FindNearestHostileForEmp(m.transform.position);
+                    if (origSender == null)
+                        continue;
+
+                    m.NetworkownerID = AC4Session.PlayerUnitId;
+                    try
+                    {
+                        if (playerHq != null)
+                        {
+                            m.NetworkHQ = playerHq;
+                            playerHq.RpcUpdateTrackingInfo(origSender.persistentID);
+                        }
+                    }
+                    catch { }
+
+                    Vector3 tgtPos = AC4FCS.GetTargetAimPoint(origSender);
+                    Vector3 tgtVel = AC4FCS.GetUnitVelocity(origSender);
+                    Vector3 toSender = (tgtPos - m.transform.position).normalized;
+                    if (m.rb != null)
+                    {
+                        float spd = Mathf.Max(m.rb.velocity.magnitude, 240f);
+                        m.rb.velocity = toSender * spd;
+                        m.rb.angularVelocity = Vector3.zero;
+                        m.transform.rotation = Quaternion.LookRotation(toSender);
+                    }
+                    try
+                    {
+                        m.SetTarget(origSender);
+                        m.SetAimpoint(tgtPos.ToGlobalPosition(), tgtVel);
+                        m.SetProxyFuse(origSender.GetRandomPart()?.transform ?? origSender.transform, origSender.rb);
+                    }
+                    catch { }
+
+                    _hijackedNoMissiles[m.GetInstanceID()] = (origSender, Time.time + 18f);
+                    AC4VfxBank.SpawnEnergyBeam(center, m.transform.position, empCol, 0.35f, 0.32f, true, -toSender, false);
+                    hacked++;
+                }
+            }
+
+            AC4VfxBank.SpawnEmpHackPulse(center, empCol, 115f);
+            AC4SfxBank.Play2D("se_bombs", 5, 0.72f);
+            AC4Session.PlayerUnit?.TriggerECM(3.2f);
+            if (hacked > 0)
+            {
+                AC4VoiceManager.Play("emp_hack", 16f, highPriority: true);
+                AC4Session.SetToast($"EMP RETURN TO SENDER: {hacked} MISSILE(S) HIJACKED!", 2.8f);
+            }
+            else
+                AC4Session.SetToast("EMP PULSE DISCHARGED (ECM ACTIVE)", 1.8f);
+        }
+
         internal static IDamageable ResolveTargetDamageable(Unit u)
         {
             if (u == null) return null;
+            if (u is AC4ArmsFortUnit afUnit)
+            {
+                var afRecv = afUnit.GetBestDamageReceiverNear(u.transform.position);
+                if (afRecv != null) return afRecv;
+            }
+            if (u is AC4NextUnit)
+            {
+                var nextRecv = u.GetComponent<AC4DamageReceiver>();
+                if (nextRecv != null) return nextRecv;
+            }
             if (u.partLookup != null)
             {
                 for (int i = 0; i < u.partLookup.Count; i++)
@@ -730,9 +939,65 @@ namespace ArmoredCore4NO
             {
                 try { targetDmg.TakeShockwave(shockwaveOrigin.Value, shockOverpressure, shockPower); } catch { }
             }
-            try { targetDmg.TakeDamage(pierce, blast, 1f, fire, impact, dealerId); } catch { }
+            if (targetDmg is AC4DamageReceiver ac4Recv)
+            {
+                float totalAc4 = (pierce + blast + fire * 0.5f) * 36f;
+                float shredAc4 = (impact + blast * 0.7f) * 32f;
+                ac4Recv.TakeAC4Damage(totalAc4, shredAc4, pierce + blast + fire * 0.5f, dealerId);
+            }
+            else if (targetDmg is AC4AfDamageReceiver afRecv)
+            {
+                if (AC4AfDamageReceiver.IsNextGradeDealer(dealerId))
+                {
+                    float totalAc4 = (pierce + blast + fire * 0.5f) * 36f;
+                    float shredAc4 = (impact + blast * 0.7f) * 32f;
+                    afRecv.TakeAC4NextDamage(totalAc4, shredAc4, afRecv.transform.position, dealerId, IsPlayerDealer(dealerId) && !AC4Session.IsSelfOrAlly(u));
+                    return;
+                }
+                afRecv.TakeDamage(pierce, blast, 1f, fire, impact, dealerId);
+                return;
+            }
+            else
+            {
+                try { targetDmg.TakeDamage(pierce, blast, 1f, fire, impact, dealerId); } catch { }
+            }
             if (IsPlayerDealer(dealerId) && !AC4Session.IsSelfOrAlly(u) && (pierce + blast + impact) > 0.5f)
                 AC4HUD.NotifyHitMarker((pierce + blast) >= 130f || u.disabled);
+        }
+
+        private static readonly Collider[] _afOverlapHits = new Collider[64];
+        private static readonly HashSet<AC4AfSubPart> _afHitDedup = new HashSet<AC4AfSubPart>();
+
+        internal static void ApplyExplosionToAfSubParts(Vector3 center, float radius, float pierce, float blast, float fire, float impact, PersistentID dealerId, Collider excludeDirectCol)
+        {
+            if (AC4ArmsFortUnit.ActiveAFs.Count == 0 || radius <= 0.1f) return;
+            int cnt = Physics.OverlapSphereNonAlloc(center, radius, _afOverlapHits, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            _afHitDedup.Clear();
+            bool isPlayer = IsPlayerDealer(dealerId);
+            bool isNext = AC4AfDamageReceiver.IsNextGradeDealer(dealerId);
+            for (int i = 0; i < cnt; i++)
+            {
+                var c = _afOverlapHits[i];
+                if (c == null || c == excludeDirectCol) continue;
+                var recv = c.GetComponent<AC4AfDamageReceiver>() ?? c.GetComponentInParent<AC4AfDamageReceiver>();
+                if (recv == null || recv.AfUnit == null || recv.SubPart == null || !_afHitDedup.Add(recv.SubPart)) continue;
+                if (dealerId.IsValid && recv.AfUnit.persistentID == dealerId) continue;
+                if (isPlayer && AC4Session.IsSelfOrAlly(recv.AfUnit)) continue;
+
+                float dist = Vector3.Distance(center, c.ClosestPoint(center));
+                float fall = Mathf.Clamp(1f - (dist / radius) * 0.65f, 0.2f, 1f);
+                if (isNext)
+                {
+                    float tot = (pierce + blast * 1.15f + fire * 0.5f) * 36f * fall;
+                    float shr = (impact + blast * 0.7f) * 32f * fall;
+                    recv.TakeAC4NextDamage(tot, shr, center, dealerId, isPlayer);
+                }
+                else
+                {
+                    recv.TakeDamage(pierce * fall, blast * fall, 1f, fire * fall, impact * fall, dealerId);
+                }
+            }
+            _afHitDedup.Clear();
         }
 
         internal static void ApplyDamageToHit(Collider col, Vector3 hitPos, float pierce, float blast, float impact, PersistentID dealerId)
@@ -749,7 +1014,30 @@ namespace ArmoredCore4NO
                     ApplyUnitAreaDamage(up.parentUnit, pierce, blast, blast * 0.3f, impact, dealerId);
                     return;
                 }
-                try { dmg.TakeDamage(pierce, blast, 1f, blast * 0.3f, impact, dealerId); } catch { }
+                if (dmg is AC4DamageReceiver ac4Recv)
+                {
+                    float totalAc4 = (pierce + blast * 1.15f) * 36f;
+                    float shredAc4 = (impact + blast * 0.7f) * 32f;
+                    ac4Recv.TakeAC4Damage(totalAc4, shredAc4, pierce + blast, dealerId);
+                }
+                else if (dmg is AC4AfDamageReceiver afRecv)
+                {
+                    if (AC4AfDamageReceiver.IsNextGradeDealer(dealerId))
+                    {
+                        float totalAc4 = (pierce + blast * 1.15f) * 36f;
+                        float shredAc4 = (impact + blast * 0.7f) * 32f;
+                        afRecv.TakeAC4NextDamage(totalAc4, shredAc4, hitPos, dealerId, IsPlayerDealer(dealerId) && (hitUnit == null || !AC4Session.IsSelfOrAlly(hitUnit)));
+                    }
+                    else
+                    {
+                        afRecv.TakeDamage(pierce, blast, 1f, blast * 0.3f, impact, dealerId);
+                    }
+                    return;
+                }
+                else
+                {
+                    try { dmg.TakeDamage(pierce, blast, 1f, blast * 0.3f, impact, dealerId); } catch { }
+                }
                 if (IsPlayerDealer(dealerId) && (hitUnit == null || !AC4Session.IsSelfOrAlly(hitUnit)) && (pierce + blast + impact) > 0.5f)
                     AC4HUD.NotifyHitMarker((pierce + blast) >= 130f || (hitUnit != null && hitUnit.disabled));
                 return;
@@ -792,6 +1080,7 @@ namespace ArmoredCore4NO
         private static readonly RaycastHit[] _projRayHits = new RaycastHit[24];
         private static readonly List<Unit> _blastUnits = new List<Unit>(128);
         private static readonly Dictionary<int, float> _enemyFlareCooldowns = new Dictionary<int, float>();
+        private static readonly List<int> _flareCdPrune = new List<int>(32);
         private static readonly List<AC4Projectile> _activeProjectiles = new List<AC4Projectile>(128);
         private static readonly HashSet<AC4Projectile> _liveEnemyMissiles = new HashSet<AC4Projectile>();
 
@@ -849,6 +1138,73 @@ namespace ArmoredCore4NO
             if (_isEnemyMissile) _liveEnemyMissiles.Add(this);
         }
 
+        public static bool HasHostileMissileNear(Vector3 pos, PersistentID selfId, float rSqr)
+        {
+            for (int i = 0; i < _activeProjectiles.Count; i++)
+            {
+                var p = _activeProjectiles[i];
+                if (p == null || !p._isMissile || p._ownerUnitId == selfId || p._flared) continue;
+                if ((p.transform.position - pos).sqrMagnitude <= rSqr) return true;
+            }
+            return false;
+        }
+
+        public static int HijackHostileMissilesNear(Vector3 pos, float rSqr, Transform newOwnerT, PersistentID newOwnerId, Color arcCol)
+        {
+            int count = 0;
+            for (int i = 0; i < _activeProjectiles.Count; i++)
+            {
+                var p = _activeProjectiles[i];
+                if (p == null || !p._isMissile || p._ownerUnitId == newOwnerId) continue;
+                if ((p.transform.position - pos).sqrMagnitude > rSqr) continue;
+
+                Unit origShooter = null;
+                if (p._ownerUnitId.IsValid) UnitRegistry.TryGetUnit(p._ownerUnitId, out origShooter);
+                if ((origShooter == null || !AC4Session.IsTargetableHostile(origShooter)) && p._owner != null)
+                    origShooter = p._owner.GetComponentInParent<Unit>();
+                if (origShooter == null || !AC4Session.IsTargetableHostile(origShooter))
+                {
+                    if (UnitRegistry.allUnits != null)
+                    {
+                        float bestD = float.MaxValue;
+                        for (int j = 0; j < UnitRegistry.allUnits.Count; j++)
+                        {
+                            var cand = UnitRegistry.allUnits[j];
+                            if (!AC4Session.IsTargetableHostile(cand)) continue;
+                            float d = (cand.transform.position - p.transform.position).sqrMagnitude;
+                            if (d < bestD) { bestD = d; origShooter = cand; }
+                        }
+                    }
+                }
+                if (origShooter == null) continue;
+
+                p.HijackReturnToSender(origShooter, newOwnerT, newOwnerId);
+                AC4VfxBank.SpawnEnergyBeam(pos, p.transform.position, arcCol, 0.35f, 0.30f, true, (pos - p.transform.position).normalized, false);
+                count++;
+            }
+            return count;
+        }
+
+        public void HijackReturnToSender(Unit senderTarget, Transform newOwnerT, PersistentID newOwnerId)
+        {
+            _target = senderTarget;
+            _owner = newOwnerT;
+            _ownerUnitId = newOwnerId;
+            _flared = false;
+            _flareChecked = true;
+            if (_isEnemyMissile)
+            {
+                _isEnemyMissile = false;
+                _liveEnemyMissiles.Remove(this);
+            }
+            _turnDeg = Mathf.Max(_turnDeg, 360f);
+            _maxSpd = Mathf.Max(_maxSpd, 420f);
+            _life = Mathf.Max(_life, 6.5f);
+            Vector3 dir = (AC4FCS.GetTargetAimPoint(senderTarget) - transform.position).normalized;
+            _vel = dir * Mathf.Max(_vel.magnitude, 240f);
+            _col = new Color(0.25f, 0.90f, 1.0f);
+        }
+
         private void CheckEnemyFlareCountermeasure()
         {
             if (_flareChecked || _flared || !_flareable || _target == null || _target.disabled || _target.Networkdisabled)
@@ -874,6 +1230,17 @@ namespace ArmoredCore4NO
 
             int tgtId = _target.GetInstanceID();
             float now = Time.unscaledTime;
+            if (_enemyFlareCooldowns.Count > 64)
+            {
+                _flareCdPrune.Clear();
+                foreach (var kv in _enemyFlareCooldowns)
+                {
+                    if (now > kv.Value + 4f) _flareCdPrune.Add(kv.Key);
+                }
+                for (int i = 0; i < _flareCdPrune.Count; i++) _enemyFlareCooldowns.Remove(_flareCdPrune[i]);
+                if (_enemyFlareCooldowns.Count > 256) _enemyFlareCooldowns.Clear();
+                _flareCdPrune.Clear();
+            }
             if (_enemyFlareCooldowns.TryGetValue(tgtId, out float readyAt) && now < readyAt)
                 return;
 
@@ -1040,7 +1407,7 @@ namespace ArmoredCore4NO
                         var h = _projRayHits[i];
                         if (h.collider == null || (_owner != null && h.collider.transform.IsChildOf(_owner))) continue;
                         var uHit = h.collider.GetComponentInParent<Unit>();
-                        if (uHit == null || AC4Session.IsSelfOrAlly(uHit)) continue;
+                        if (uHit == null || !AC4Session.IsTargetableHostile(uHit)) continue;
                         if (h.distance < bestUnitDist)
                         {
                             bestUnitDist = h.distance;
@@ -1088,31 +1455,32 @@ namespace ArmoredCore4NO
                 AC4SfxBank.PlayCue("se_bombs", 8, pos, 0.85f);
                 Unit directUnit = directCol != null ? directCol.GetComponentInParent<Unit>() : null;
                 bool hitDirectInSphere = false;
-                if (UnitRegistry.allUnits != null)
-                {
-                    bool isPlayerProj = !_ownerUnitId.IsValid || _ownerUnitId == AC4Session.PlayerUnitId;
-                    float blastRSqr = _blastR * _blastR;
-                    _blastUnits.Clear();
+                bool isPlayerProj = !_ownerUnitId.IsValid || _ownerUnitId == AC4Session.PlayerUnitId;
+                float blastRSqr = _blastR * _blastR;
+                _blastUnits.Clear();
+                if (NetworkSceneSingleton<LevelInfo>.i != null)
+                    BattlefieldGrid.GetUnitsInRangeNonAlloc(pos.ToGlobalPosition(), _blastR + 20f, _blastUnits);
+                else if (UnitRegistry.allUnits != null)
                     _blastUnits.AddRange(UnitRegistry.allUnits);
-                    for (int i = 0; i < _blastUnits.Count; i++)
-                    {
-                        var u = _blastUnits[i];
-                        if (u == null) continue;
-                        if (_ownerUnitId.IsValid && u.persistentID == _ownerUnitId) continue;
-                        float dSqr = (pos - u.transform.position).sqrMagnitude;
-                        if (dSqr > blastRSqr) continue;
-                        if (isPlayerProj && AC4Session.IsSelfOrAlly(u)) continue;
-                        float d = Mathf.Sqrt(dSqr);
-                        if (u == directUnit) hitDirectInSphere = true;
-                        float falloff = 1f - (d / _blastR) * 0.7f;
-                        AC4Weapons.ApplyUnitAreaDamage(u, 0f, _dmg * falloff, _dmg * 0.25f, _dmg * 0.35f, _ownerUnitId);
-                    }
-                    _blastUnits.Clear();
+                for (int i = 0; i < _blastUnits.Count; i++)
+                {
+                    var u = _blastUnits[i];
+                    if (u == null) continue;
+                    if (_ownerUnitId.IsValid && u.persistentID == _ownerUnitId) continue;
+                    float dSqr = (pos - u.transform.position).sqrMagnitude;
+                    if (dSqr > blastRSqr) continue;
+                    if (isPlayerProj && AC4Session.IsSelfOrAlly(u)) continue;
+                    float d = Mathf.Sqrt(dSqr);
+                    if (u == directUnit) hitDirectInSphere = true;
+                    float falloff = 1f - (d / _blastR) * 0.7f;
+                    AC4Weapons.ApplyUnitAreaDamage(u, 0f, _dmg * falloff, _dmg * 0.25f, _dmg * 0.35f, _ownerUnitId);
                 }
+                _blastUnits.Clear();
                 if (directCol != null && !hitDirectInSphere)
                 {
                     AC4Weapons.ApplyDamageToHit(directCol, pos, _dmg * 0.35f, _dmg * 0.65f, _pen, _ownerUnitId);
                 }
+                AC4Weapons.ApplyExplosionToAfSubParts(pos, _blastR, 0f, _dmg, _dmg * 0.25f, _dmg * 0.35f, _ownerUnitId, directCol);
             }
             else
             {

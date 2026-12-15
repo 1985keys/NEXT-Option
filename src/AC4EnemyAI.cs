@@ -5,14 +5,26 @@ using UnityEngine;
 
 namespace ArmoredCore4NO
 {
+    public enum AC4AiCombatStyle
+    {
+        MissileSkirmisher,
+        CqbBlader,
+        AerialFlanker,
+        QuadKite,
+        HeavyBrawler
+    }
+
     public static class AC4EnemyManager
     {
         public const int MaxActiveEnemyACs = 3;
         public static readonly List<AC4EnemyAI> ActiveEnemies = new List<AC4EnemyAI>();
-        private static readonly Queue<(int waveIdx, int waveTotal)> _spawnQueue = new Queue<(int, int)>();
+        private static readonly Queue<(int waveIdx, int waveTotal, bool isAce)> _spawnQueue = new Queue<(int, int, bool)>();
         private static bool _spawnWorkerRunning;
         private static int _inFlightSpawns;
         private static float _encounterCheckTimer = 30f;
+
+        public static int EffectiveMaxActiveEnemyACs(AC4Difficulty diff)
+            => diff == AC4Difficulty.HeIsHim ? int.MaxValue : MaxActiveEnemyACs;
 
         public static int ActiveCount
         {
@@ -39,29 +51,36 @@ namespace ArmoredCore4NO
                 case AC4Difficulty.Easy:
                     maxActive = 1;
                     maxPerWave = 1;
-                    rollChance = 0.10f;
-                    intervalSec = 55f;
+                    rollChance = 0.12f;
+                    intervalSec = 68f;
                     break;
                 case AC4Difficulty.Hard:
                     maxActive = 3;
                     maxPerWave = 2;
-                    rollChance = 0.28f;
-                    intervalSec = 30f;
+                    rollChance = 0.30f;
+                    intervalSec = 42f;
                     break;
                 case AC4Difficulty.Raven:
                     maxActive = 3;
                     maxPerWave = 2;
-                    rollChance = 0.45f;
-                    intervalSec = 22f;
+                    rollChance = 0.48f;
+                    intervalSec = 30f;
+                    break;
+                case AC4Difficulty.HeIsHim:
+                    maxActive = int.MaxValue;
+                    maxPerWave = 3;
+                    rollChance = 0.68f;
+                    intervalSec = 24f;
                     break;
                 default: // Normal
                     maxActive = 2;
                     maxPerWave = 1;
-                    rollChance = 0.15f;
-                    intervalSec = 40f;
+                    rollChance = 0.18f;
+                    intervalSec = 52f;
                     break;
             }
-            maxActive = Mathf.Min(maxActive, MaxActiveEnemyACs);
+            if (diff != AC4Difficulty.HeIsHim)
+                maxActive = Mathf.Min(maxActive, MaxActiveEnemyACs);
         }
 
         public static void TickEncounterRoll(float dt)
@@ -86,16 +105,31 @@ namespace ArmoredCore4NO
         public static void TryRollSpawnEnemyAC()
         {
             if (!AC4Session.IsPiloting || AC4Session.PlayerNext == null) return;
-            GetDifficultySpawnParams(CurrentDifficulty, out int maxActive, out int maxWave, out float chance, out _);
-            maxActive = Mathf.Min(maxActive, MaxActiveEnemyACs);
+            AC4Difficulty diff = CurrentDifficulty;
+            GetDifficultySpawnParams(diff, out int maxActive, out int maxWave, out float chance, out _);
             int cur = EffectiveActiveCount;
             if (cur >= maxActive) return;
             if (UnityEngine.Random.value >= chance) return;
 
-            int count = Mathf.Clamp(UnityEngine.Random.Range(1, maxWave + 1), 1, maxActive - cur);
+            int capRoom = diff == AC4Difficulty.HeIsHim ? maxWave : Mathf.Max(1, maxActive - cur);
+            int count = Mathf.Clamp(UnityEngine.Random.Range(1, maxWave + 1), 1, capRoom);
             for (int i = 0; i < count; i++)
-                _spawnQueue.Enqueue((i, count));
+                _spawnQueue.Enqueue((i, count, false));
 
+            StartQueueWorker(diff);
+        }
+
+        public static void SpawnAceSquadron(FactionHQ overrideHq = null, int squadSize = 3)
+        {
+            if (AC4Session.PlayerNext == null) return;
+            int n = Mathf.Clamp(squadSize, 2, 4);
+            for (int i = 0; i < n; i++)
+                _spawnQueue.Enqueue((i, n, true));
+            StartQueueWorker(CurrentDifficulty);
+        }
+
+        private static void StartQueueWorker(AC4Difficulty diff)
+        {
             if (!_spawnWorkerRunning && _spawnQueue.Count > 0)
             {
                 var co = AC4Plugin.StartManagedCoroutine(ProcessSpawnQueueCoroutine());
@@ -105,10 +139,12 @@ namespace ArmoredCore4NO
                 }
                 else
                 {
-                    while (_spawnQueue.Count > 0 && ActiveCount < MaxActiveEnemyACs)
+                    int cap = EffectiveMaxActiveEnemyACs(diff);
+                    while (_spawnQueue.Count > 0)
                     {
                         var item = _spawnQueue.Dequeue();
-                        SpawnEnemyACNearby(item.waveIdx, item.waveTotal);
+                        if (!item.isAce && ActiveCount >= cap) continue;
+                        SpawnEnemyACNearby(item.waveIdx, item.waveTotal, item.isAce);
                     }
                 }
             }
@@ -122,15 +158,18 @@ namespace ArmoredCore4NO
                 while (_spawnQueue.Count > 0)
                 {
                     var req = _spawnQueue.Dequeue();
-                    if (GameManager.gameState == GameState.Menu || AC4Session.PlayerNext == null || ActiveCount >= MaxActiveEnemyACs)
+                    AC4Difficulty diff = CurrentDifficulty;
+                    int cap = req.isAce ? int.MaxValue : EffectiveMaxActiveEnemyACs(diff);
+                    if (GameManager.gameState == GameState.Menu || AC4Session.PlayerNext == null || ActiveCount >= cap)
                         continue;
 
                     var presets = AC4Catalog.Data?.presets;
                     if (presets == null || presets.Count == 0) continue;
 
-                    AC4Difficulty diff = CurrentDifficulty;
-                    int pickIdx = diff switch
+                    AC4Difficulty effDiff = req.isAce && diff < AC4Difficulty.Raven ? AC4Difficulty.Raven : diff;
+                    int pickIdx = effDiff switch
                     {
+                        AC4Difficulty.HeIsHim => UnityEngine.Random.Range(0, Mathf.Min(presets.Count, 18)),
                         AC4Difficulty.Raven => UnityEngine.Random.Range(0, Mathf.Min(presets.Count, 24)),
                         AC4Difficulty.Hard => UnityEngine.Random.Range(0, Mathf.Min(presets.Count, 42)),
                         _ => UnityEngine.Random.Range(0, presets.Count)
@@ -145,13 +184,13 @@ namespace ArmoredCore4NO
                     _inFlightSpawns = Mathf.Max(0, _inFlightSpawns - 1);
 
                     if (handles == null) continue;
-                    if (GameManager.gameState == GameState.Menu || AC4Session.PlayerNext == null || ActiveCount >= MaxActiveEnemyACs)
+                    if (GameManager.gameState == GameState.Menu || AC4Session.PlayerNext == null || (!req.isAce && ActiveCount >= EffectiveMaxActiveEnemyACs(CurrentDifficulty)))
                     {
                         if (handles.root != null) UnityEngine.Object.Destroy(handles.root);
                         continue;
                     }
 
-                    FinalizeSpawnedEnemyAC(pr, lo, specs, diff, handles, req.waveIdx, req.waveTotal);
+                    FinalizeSpawnedEnemyAC(pr, lo, specs, effDiff, handles, req.waveIdx, req.waveTotal, req.isAce);
                     // Space consecutive spawns in a multi-AC wave by a couple frames
                     yield return null;
                     yield return null;
@@ -164,15 +203,16 @@ namespace ArmoredCore4NO
             }
         }
 
-        public static AC4EnemyAI SpawnEnemyACNearby(int waveIdx = 0, int waveTotal = 1)
+        public static AC4EnemyAI SpawnEnemyACNearby(int waveIdx = 0, int waveTotal = 1, bool isAce = false)
         {
             var presets = AC4Catalog.Data?.presets;
-            if (presets == null || presets.Count == 0 || AC4Session.PlayerNext == null || ActiveCount >= MaxActiveEnemyACs) return null;
-
             AC4Difficulty diff = CurrentDifficulty;
-            // Higher difficulties bias toward top-ranked Lynx schematics
-            int pickIdx = diff switch
+            if (presets == null || presets.Count == 0 || AC4Session.PlayerNext == null || (!isAce && ActiveCount >= EffectiveMaxActiveEnemyACs(diff))) return null;
+
+            AC4Difficulty effDiff = isAce && diff < AC4Difficulty.Raven ? AC4Difficulty.Raven : diff;
+            int pickIdx = effDiff switch
             {
+                AC4Difficulty.HeIsHim => UnityEngine.Random.Range(0, Mathf.Min(presets.Count, 18)),
                 AC4Difficulty.Raven => UnityEngine.Random.Range(0, Mathf.Min(presets.Count, 24)),
                 AC4Difficulty.Hard => UnityEngine.Random.Range(0, Mathf.Min(presets.Count, 42)),
                 _ => UnityEngine.Random.Range(0, presets.Count)
@@ -181,12 +221,12 @@ namespace ArmoredCore4NO
             var lo = AC4Catalog.LoadoutFromPreset(pr);
             var specs = AC4Catalog.ComputeSpecs(lo);
             var handles = AC4Assembler.Assemble(lo, withColliders: true);
-            return FinalizeSpawnedEnemyAC(pr, lo, specs, diff, handles, waveIdx, waveTotal);
+            return FinalizeSpawnedEnemyAC(pr, lo, specs, effDiff, handles, waveIdx, waveTotal, isAce);
         }
 
-        private static AC4EnemyAI FinalizeSpawnedEnemyAC(AC4PresetDef pr, AC4Loadout lo, AC4Specs specs, AC4Difficulty diff, AC4AssemblyHandles handles, int waveIdx, int waveTotal)
+        private static AC4EnemyAI FinalizeSpawnedEnemyAC(AC4PresetDef pr, AC4Loadout lo, AC4Specs specs, AC4Difficulty diff, AC4AssemblyHandles handles, int waveIdx, int waveTotal, bool isAce = false)
         {
-            if (handles == null || handles.root == null || AC4Session.PlayerNext == null || ActiveCount >= MaxActiveEnemyACs)
+            if (handles == null || handles.root == null || AC4Session.PlayerNext == null || (!isAce && ActiveCount >= EffectiveMaxActiveEnemyACs(CurrentDifficulty)))
             {
                 if (handles?.root != null) UnityEngine.Object.Destroy(handles.root);
                 return null;
@@ -220,12 +260,15 @@ namespace ArmoredCore4NO
             var res = root.AddComponent<AC4Resources>();
             res.Init(specs, lo.colors.EyeColor);
 
-            string unitName = string.IsNullOrEmpty(pr.pilot) ? $"HOSTILE NEXT {lo.name}" : $"{pr.pilot} // {lo.name}";
+            string baseName = string.IsNullOrEmpty(pr.pilot) ? $"HOSTILE NEXT {lo.name}" : $"{pr.pilot} // {lo.name}";
+            string unitName = isAce ? $"ACE LYNX {baseName}" : baseName;
             unit.InitNextUnit(unitName, enemyHq, null, specs, isPlayerOwned: false);
 
+            var armorProps = AC4NextUnit.BuildNextArmorProperties(specs);
             var recv = root.AddComponent<AC4DamageReceiver>();
             recv.resources = res;
             recv.unit = unit;
+            recv.armorProps = AC4NextUnit.CloneArmorProperties(armorProps);
             unit.RegisterDamageable(recv);
             if (handles.hitboxes != null)
             {
@@ -236,6 +279,7 @@ namespace ArmoredCore4NO
                         var sub = hb.gameObject.AddComponent<AC4DamageReceiver>();
                         sub.resources = res;
                         sub.unit = unit;
+                        sub.armorProps = AC4NextUnit.CloneArmorProperties(armorProps);
                     }
                 }
             }
@@ -246,9 +290,12 @@ namespace ArmoredCore4NO
 
             if (waveIdx == 0)
             {
-                string waveTag = waveTotal > 1 ? $" ({waveTotal}x [{diff.ToString().ToUpperInvariant()}])" : $" [{diff.ToString().ToUpperInvariant()}]";
+                string waveTag = isAce
+                    ? $" ({waveTotal}x ACE LYNX SQUADRON)"
+                    : (waveTotal > 1 ? $" ({waveTotal}x [{diff.ToString().ToUpperInvariant()}])" : $" [{diff.ToString().ToUpperInvariant()}]");
                 AC4Session.SetToast($"WARNING: HOSTILE NEXT [{unitName}]{waveTag} INBOUND ({dist * 0.001f:F1} km)!", 5.0f);
                 AC4SfxBank.Play2D("se_fe", 3, 0.75f);
+                AC4VoiceManager.Play(isAce ? "ace_squadron" : "enemy_next", 14f, highPriority: isAce);
             }
             AC4Plugin.Log?.LogInfo($"Spawned Enemy AI NEXT '{unitName}' ({diff}) at {spawnPos} (dist={dist:F0}m)");
             return ai;
@@ -279,6 +326,8 @@ namespace ArmoredCore4NO
         private AC4Loadout _lo;
         private AC4NextUnit _unit;
         private AC4Difficulty _diff;
+        private AC4AiCombatStyle _style = AC4AiCombatStyle.MissileSkirmisher;
+        private float _preferredAlt;
 
         private Vector3 _vel;
         private float _yawDeg;
@@ -307,6 +356,9 @@ namespace ArmoredCore4NO
         private int _salvoShoulder;
         private float _salvoShoulderTimer;
 
+        private Unit _fallbackTarget;
+        private float _fallbackScanTimer;
+        private static readonly List<Unit> _fallbackGridUnits = new List<Unit>(64);
         private AC4PartDef _armR;
         private AC4PartDef _armL;
         private AC4PartDef _backR;
@@ -337,6 +389,25 @@ namespace ArmoredCore4NO
             _cdBackR = UnityEngine.Random.Range(1.6f, 3.2f) * mul;
             _cdBackL = UnityEngine.Random.Range(2.8f, 4.8f) * mul;
             _cdShoulder = UnityEngine.Random.Range(3.4f, 5.6f) * mul;
+
+            _style = ClassifyCombatStyle(lo);
+            _preferredAlt = _style == AC4AiCombatStyle.AerialFlanker ? UnityEngine.Random.Range(42f, 95f)
+                          : (_style == AC4AiCombatStyle.QuadKite ? UnityEngine.Random.Range(12f, 38f) : 0f);
+        }
+
+        private AC4AiCombatStyle ClassifyCombatStyle(AC4Loadout lo)
+        {
+            var legs = AC4Catalog.GetPart("legs", lo.legsId);
+            string legCls = (legs?.legClass ?? legs?.subCategory ?? "").ToUpperInvariant();
+            if (IsBladePart(_armL) || IsBladePart(_armR))
+                return AC4AiCombatStyle.CqbBlader;
+            if (legCls.Contains("QUAD") || _lo.backUnitRId > 0 && (_backR?.subCategory ?? "").Contains("CANNON") || (_armR?.subCategory ?? "").Contains("SNIPER"))
+                return AC4AiCombatStyle.QuadKite;
+            if (legCls.Contains("TANK"))
+                return AC4AiCombatStyle.HeavyBrawler;
+            if (legCls.Contains("REVERSE") || _specs.jumpSpeed > 38f)
+                return AC4AiCombatStyle.AerialFlanker;
+            return AC4AiCombatStyle.MissileSkirmisher;
         }
 
         private AC4WeaponProfile _profArmR, _profArmL, _profBackR, _profBackL, _profShoulder;
@@ -349,6 +420,7 @@ namespace ArmoredCore4NO
             AC4Difficulty.Normal => 6,
             AC4Difficulty.Hard => 8,
             AC4Difficulty.Raven => 10,
+            AC4Difficulty.HeIsHim => 14,
             _ => 6
         };
 
@@ -356,6 +428,7 @@ namespace ArmoredCore4NO
         {
             AC4Difficulty.Easy => 2,
             AC4Difficulty.Normal => 2,
+            AC4Difficulty.HeIsHim => 4,
             _ => 3
         };
 
@@ -381,6 +454,7 @@ namespace ArmoredCore4NO
             AC4Difficulty.Normal => 0.68f,
             AC4Difficulty.Hard => 0.86f,
             AC4Difficulty.Raven => 1.00f,
+            AC4Difficulty.HeIsHim => 1.15f,
             _ => 0.68f
         };
 
@@ -389,6 +463,7 @@ namespace ArmoredCore4NO
             AC4Difficulty.Easy => 1.85f,
             AC4Difficulty.Hard => 0.95f,
             AC4Difficulty.Raven => 0.82f,
+            AC4Difficulty.HeIsHim => 0.68f,
             _ => 1.20f
         };
 
@@ -397,6 +472,7 @@ namespace ArmoredCore4NO
             AC4Difficulty.Easy => 0.45f,
             AC4Difficulty.Hard => 0.90f,
             AC4Difficulty.Raven => 1.00f,
+            AC4Difficulty.HeIsHim => 1.00f,
             _ => 0.72f
         };
 
@@ -405,6 +481,7 @@ namespace ArmoredCore4NO
             AC4Difficulty.Easy => 2.8f,
             AC4Difficulty.Hard => 0.85f,
             AC4Difficulty.Raven => 0.35f,
+            AC4Difficulty.HeIsHim => 0.22f,
             _ => 1.45f
         };
 
@@ -413,6 +490,7 @@ namespace ArmoredCore4NO
             AC4Difficulty.Easy => 0.58f,
             AC4Difficulty.Hard => 1.08f,
             AC4Difficulty.Raven => 1.32f,
+            AC4Difficulty.HeIsHim => 1.46f,
             _ => 0.85f
         };
 
@@ -421,6 +499,7 @@ namespace ArmoredCore4NO
             AC4Difficulty.Easy => (4.2f, 7.0f),
             AC4Difficulty.Hard => (1.4f, 2.7f),
             AC4Difficulty.Raven => (0.85f, 1.85f),
+            AC4Difficulty.HeIsHim => (0.62f, 1.35f),
             _ => (2.3f, 4.1f)
         };
 
@@ -429,15 +508,18 @@ namespace ArmoredCore4NO
             if (_flareCooldown > 0f || _res == null) return false;
             _flareCooldown = Mathf.Max(2.5f, cooldownSec);
 
-            for (int i = 0; i < 6; i++)
+            if (!AC4VfxBank.SpawnNativeFlares(_unit, transform, transform.position + Vector3.up * 6f, _vel, 6))
             {
-                Vector3 side = ((i & 1) == 0 ? transform.right : -transform.right) * 0.9f
-                             + transform.up * UnityEngine.Random.Range(0.25f, 0.75f)
-                             - transform.forward * 0.3f;
-                var flGo = new GameObject("AC4_AI_Flare");
-                flGo.transform.position = transform.position + Vector3.up * 6f;
-                var p = flGo.AddComponent<AC4Projectile>();
-                p.InitKinetic(transform, side.normalized * UnityEngine.Random.Range(26f, 48f), 0f, 0f, 0f, new Color(1f, 0.88f, 0.42f), false, 2.2f, null, _unit.persistentID);
+                for (int i = 0; i < 6; i++)
+                {
+                    Vector3 side = ((i & 1) == 0 ? transform.right : -transform.right) * 0.9f
+                                 + transform.up * UnityEngine.Random.Range(0.25f, 0.75f)
+                                 - transform.forward * 0.3f;
+                    var flGo = new GameObject("AC4_AI_Flare");
+                    flGo.transform.position = transform.position + Vector3.up * 6f;
+                    var p = flGo.AddComponent<AC4Projectile>();
+                    p.InitKinetic(transform, side.normalized * UnityEngine.Random.Range(26f, 48f), 0f, 0f, 0f, new Color(1f, 0.88f, 0.42f), false, 2.2f, null, _unit.persistentID);
+                }
             }
             AC4SfxBank.PlayCue("se_weapon", 1, transform.position, 0.72f);
             return true;
@@ -457,10 +539,13 @@ namespace ArmoredCore4NO
                     AC4Difficulty.Easy => 80000,
                     AC4Difficulty.Hard => 180000,
                     AC4Difficulty.Raven => 300000,
+                    AC4Difficulty.HeIsHim => 500000,
                     _ => 120000
                 };
                 AC4SaveData.Current.credits += bounty;
                 AC4SaveData.MarkDirty();
+                AC4ArmsFortManager.NotifyNextKill(AC4Session.IsPiloting || (AC4Session.PlayerUnit != null && !AC4Session.PlayerUnit.disabled));
+                AC4VoiceManager.Play("kill_next", 6f, highPriority: true);
                 AC4Session.SetToast($"TARGET DESTROYED: {_unit.unitName} (+{bounty:N0} COAM)", 4.0f);
                 Destroy(gameObject);
                 return;
@@ -471,15 +556,35 @@ namespace ArmoredCore4NO
             if (_aaCooldown > 0f) _aaCooldown -= dt;
 
             Unit target = AC4Session.PlayerUnit != null && !AC4Session.PlayerUnit.Networkdisabled ? AC4Session.PlayerUnit : null;
-            if (target == null && UnitRegistry.allUnits != null)
+            if (target == null)
             {
-                float bestD = float.MaxValue;
-                foreach (var u in UnitRegistry.allUnits)
+                _fallbackScanTimer -= dt;
+                if (_fallbackTarget != null && (_fallbackTarget.disabled || _fallbackTarget.Networkdisabled))
+                    _fallbackTarget = null;
+                if (_fallbackTarget == null && _fallbackScanTimer <= 0f)
                 {
-                    if (u == null || u == _unit || u.disabled || u.Networkdisabled || u.NetworkHQ == _unit.NetworkHQ) continue;
-                    float d = (u.transform.position - transform.position).sqrMagnitude;
-                    if (d < bestD && d < 5000f * 5000f) { bestD = d; target = u; }
+                    _fallbackScanTimer = 0.5f;
+                    List<Unit> pool = UnitRegistry.allUnits;
+                    if (NetworkSceneSingleton<LevelInfo>.i != null)
+                    {
+                        BattlefieldGrid.GetUnitsInRangeNonAlloc(transform.position.ToGlobalPosition(), 5000f, _fallbackGridUnits);
+                        pool = _fallbackGridUnits;
+                    }
+                    if (pool != null)
+                    {
+                        float bestD = 5000f * 5000f;
+                        FactionHQ myHq = _unit.NetworkHQ ?? _unit.RecordedHQ;
+                        for (int i = 0; i < pool.Count; i++)
+                        {
+                            var u = pool[i];
+                            if (u == null || u == _unit || !AC4Session.IsTargetableHostile(u, myHq, _unit.IsNeutralEvil)) continue;
+                            float d = (u.transform.position - transform.position).sqrMagnitude;
+                            if (d < bestD) { bestD = d; _fallbackTarget = u; }
+                        }
+                        if (pool == _fallbackGridUnits) _fallbackGridUnits.Clear();
+                    }
                 }
+                target = _fallbackTarget;
             }
 
             float surfaceY = SampleGroundY(transform.position);
@@ -500,35 +605,63 @@ namespace ArmoredCore4NO
             Vector3 toTarget = target != null ? (target.transform.position - transform.position) : transform.forward * 300f;
             float dist = toTarget.magnitude;
             float desiredYaw = Mathf.Atan2(toTarget.x, toTarget.z) * Mathf.Rad2Deg;
-            float turnMax = _diff == AC4Difficulty.Raven ? 260f : (_diff == AC4Difficulty.Hard ? 210f : 165f);
+            float turnMax = _diff >= AC4Difficulty.Raven ? 280f : (_diff == AC4Difficulty.Hard ? 215f : 165f);
             float turnDiff = Mathf.DeltaAngle(_yawDeg, desiredYaw);
             float yawStep = Mathf.Clamp(turnDiff, -turnMax * dt, turnMax * dt);
             _yawDeg += yawStep;
             transform.rotation = Quaternion.Euler(0f, _yawDeg, 0f);
 
-            bool hasBlade = IsBladePart(_armL) || IsBladePart(_armR);
-            float prefClose = hasBlade ? 140f : (_diff == AC4Difficulty.Raven ? 340f : 420f);
-            float prefFar = _diff == AC4Difficulty.Raven ? 520f : 650f;
-            float fwdIn = dist > prefFar ? 1f : (dist < prefClose ? -0.65f : 0.35f);
-            float strafeIn = dist > 2000f ? _strafeSign * 0.25f : _strafeSign * (_diff == AC4Difficulty.Easy ? 0.65f : 0.95f);
+            float prefClose, prefFar;
+            switch (_style)
+            {
+                case AC4AiCombatStyle.CqbBlader:
+                    prefClose = 70f; prefFar = 190f;
+                    break;
+                case AC4AiCombatStyle.QuadKite:
+                    prefClose = 560f; prefFar = 1150f;
+                    break;
+                case AC4AiCombatStyle.AerialFlanker:
+                    prefClose = 240f; prefFar = 580f;
+                    break;
+                case AC4AiCombatStyle.HeavyBrawler:
+                    prefClose = 220f; prefFar = 460f;
+                    break;
+                default:
+                    prefClose = _diff >= AC4Difficulty.Raven ? 340f : 420f;
+                    prefFar = _diff >= AC4Difficulty.Raven ? 640f : 780f;
+                    break;
+            }
+            float fwdIn = dist > prefFar ? 1f : (dist < prefClose ? (_style == AC4AiCombatStyle.QuadKite ? -0.95f : -0.65f) : (_style == AC4AiCombatStyle.CqbBlader ? 0.65f : 0.30f));
+            float strafeIn = dist > 2000f ? _strafeSign * 0.25f : _strafeSign * (_diff == AC4Difficulty.Easy ? 0.65f : (_style == AC4AiCombatStyle.AerialFlanker ? 1.15f : 0.95f));
 
-            // Long-range Overed Boost approach from 8+ km across all difficulties, plus Hard/Raven OB pursuit inside mid-range
+            // Long-range Overed Boost approach from 8+ km, plus aggressive CQB / Quad kite bursts
             bool longApproach = target != null && dist > 2100f;
-            _usingOb = longApproach || ((_diff >= AC4Difficulty.Hard) && target != null && dist > 1150f && _res.currentEN > _res.maxEN * 0.35f);
+            _usingOb = longApproach || ((_diff >= AC4Difficulty.Hard) && target != null && (dist > (_style == AC4AiCombatStyle.CqbBlader ? 650f : 1200f)) && _res.currentEN > _res.maxEN * 0.35f);
 
             _qbCooldown -= dt;
             _qbTimer -= dt;
             bool isQb = _qbTimer > 0f;
-            if (!_usingOb && _qbCooldown <= 0f && dist < 1800f && _res.ConsumeEN(3500f))
+            bool threatClose = _diff >= AC4Difficulty.Normal && AC4Projectile.HasHostileMissileNear(transform.position + Vector3.up * 5f, _unit.persistentID, 220f * 220f);
+            if (!_usingOb && _qbCooldown <= 0f && (dist < 1800f || threatClose) && _res.ConsumeEN(3200f))
             {
                 var (minQb, maxQb) = GetQbInterval();
-                _qbDir = fwdIn > 0.7f && _diff >= AC4Difficulty.Hard ? 0 : (_strafeSign > 0f ? 3 : 2);
-                Vector3 qbLocal = _qbDir == 0 ? new Vector3(_strafeSign * 0.25f, 0.14f, 1f) : new Vector3(_strafeSign, 0.16f, fwdIn * 0.45f);
+                if (threatClose)
+                    _qbDir = _strafeSign > 0f ? 3 : 2;
+                else if (_style == AC4AiCombatStyle.QuadKite && dist < prefClose)
+                    _qbDir = 1; // Back QB kite away from rusher
+                else if (_style == AC4AiCombatStyle.CqbBlader && dist > 180f)
+                    _qbDir = 0; // Forward QB gap close
+                else
+                    _qbDir = fwdIn > 0.7f && _diff >= AC4Difficulty.Hard ? 0 : (_strafeSign > 0f ? 3 : 2);
+
+                Vector3 qbLocal = _qbDir == 0 ? new Vector3(_strafeSign * 0.28f, 0.14f, 1f)
+                                : _qbDir == 1 ? new Vector3(_strafeSign * 0.32f, 0.16f, -1f)
+                                : new Vector3(_strafeSign, _style == AC4AiCombatStyle.AerialFlanker ? 0.38f : 0.16f, fwdIn * 0.45f);
                 Vector3 qbVec = transform.TransformDirection(qbLocal).normalized;
-                float qbPow = _diff == AC4Difficulty.Raven ? UnityEngine.Random.Range(105f, 155f) : UnityEngine.Random.Range(75f, 120f);
+                float qbPow = _diff >= AC4Difficulty.Raven ? UnityEngine.Random.Range(110f, 165f) : UnityEngine.Random.Range(75f, 125f);
                 _vel = qbVec * qbPow;
                 _qbTimer = 0.24f;
-                _qbCooldown = UnityEngine.Random.Range(minQb, maxQb);
+                _qbCooldown = threatClose ? Mathf.Min(minQb, 1.1f) : UnityEngine.Random.Range(minQb, maxQb);
                 _qbSeq++;
                 isQb = true;
                 AC4VfxBank.SpawnQuickBoostBurst(transform.position + Vector3.up * 5f, -qbVec, _lo.colors.EyeColor, 1.15f);
@@ -536,18 +669,19 @@ namespace ArmoredCore4NO
             }
             else if (!isQb)
             {
-                float obSpd = Mathf.Clamp((_specs != null ? _specs.obMaxSpeed : 420f) * (_diff == AC4Difficulty.Raven ? 0.92f : (_diff == AC4Difficulty.Hard ? 0.80f : 0.65f)), 240f, 560f);
+                float obSpd = Mathf.Clamp((_specs != null ? _specs.obMaxSpeed : 420f) * (_diff >= AC4Difficulty.Raven ? 0.94f : (_diff == AC4Difficulty.Hard ? 0.80f : 0.65f)), 240f, 590f);
                 float moveSpd = _usingOb
                     ? obSpd
-                    : (_specs != null ? Mathf.Clamp(_specs.maxMoveSpeed * GetAggroSpeedMult(), 36f, 145f) : 60f * GetAggroSpeedMult());
-                Vector3 wish = transform.TransformDirection(new Vector3(_usingOb ? strafeIn * 0.2f : strafeIn, 0f, _usingOb ? 1f : fwdIn)).normalized * moveSpd;
-                _vel.x = Mathf.Lerp(_vel.x, wish.x, dt * (_diff == AC4Difficulty.Raven ? 5.5f : 3.8f));
-                _vel.z = Mathf.Lerp(_vel.z, wish.z, dt * (_diff == AC4Difficulty.Raven ? 5.5f : 3.8f));
+                    : (_specs != null ? Mathf.Clamp(_specs.maxMoveSpeed * GetAggroSpeedMult(), 36f, 155f) : 60f * GetAggroSpeedMult());
+                Vector3 wish = transform.TransformDirection(new Vector3(_usingOb ? strafeIn * 0.22f : strafeIn, 0f, _usingOb ? 1f : fwdIn)).normalized * moveSpd;
+                _vel.x = Mathf.Lerp(_vel.x, wish.x, dt * (_diff >= AC4Difficulty.Raven ? 5.8f : 3.8f));
+                _vel.z = Mathf.Lerp(_vel.z, wish.z, dt * (_diff >= AC4Difficulty.Raven ? 5.8f : 3.8f));
             }
 
-            if (target != null && target.transform.position.y > transform.position.y + 18f && _res.ConsumeEN(2800f * dt))
-                _vel.y = Mathf.MoveTowards(_vel.y, _diff == AC4Difficulty.Raven ? 38f : 28f, dt * 55f);
-            else if (grounded)
+            float wantRelY = target != null ? (target.transform.position.y + _preferredAlt - transform.position.y) : (_preferredAlt - alt);
+            if (target != null && wantRelY > 10f && _res.ConsumeEN(2400f * dt))
+                _vel.y = Mathf.MoveTowards(_vel.y, _diff >= AC4Difficulty.Raven ? 42f : 30f, dt * 60f);
+            else if (grounded && _preferredAlt <= 1f)
                 _vel.y = 0f;
             else
                 _vel.y -= 24f * dt;
@@ -592,7 +726,7 @@ namespace ArmoredCore4NO
                 !isQb && _vel.sqrMagnitude > 25f,
                 targetVolume: _usingOb ? 0.62f : 0.45f, pitch: _usingOb ? 1.04f : 1.00f, fadeSpeed: 8f, is2D: false, minDist: 25f, maxDist: 650f, dopplerLevel: 0.12f);
 
-            float maxCombatDist = _diff == AC4Difficulty.Raven ? 3400f : 2700f;
+            float maxCombatDist = _diff >= AC4Difficulty.Raven ? 3400f : 2700f;
             if (target != null && dist < maxCombatDist)
                 TickAICombat(dt, target, dist);
         }
@@ -722,7 +856,7 @@ namespace ArmoredCore4NO
                     return;
                 }
 
-                int wantSalvo = _diff == AC4Difficulty.Raven ? prof.AiSalvoCountRaven : prof.AiSalvoCountStandard;
+                int wantSalvo = _diff >= AC4Difficulty.Raven ? prof.AiSalvoCountRaven : prof.AiSalvoCountStandard;
                 int roomGlobal = Mathf.Max(0, MaxGlobalEnemyMissiles() - AC4Projectile.LiveEnemyMissileCount);
                 int roomSelf = Mathf.Max(0, MaxSelfLiveMissiles() - CountSelfLiveMissiles());
                 int salvo = Mathf.Clamp(Mathf.Min(wantSalvo, Mathf.Min(roomGlobal, roomSelf)), 1, prof.IsHeavyMissile ? 1 : 2);
@@ -770,7 +904,7 @@ namespace ArmoredCore4NO
             if (AC4Projectile.LiveEnemyMissileCount >= MaxGlobalEnemyMissiles() || CountSelfLiveMissiles() >= MaxSelfLiveMissiles())
                 return;
 
-            _nextGlobalEnemyMissileAt = Time.unscaledTime + (_diff == AC4Difficulty.Raven ? 0.24f : (_diff == AC4Difficulty.Hard ? 0.30f : 0.42f));
+            _nextGlobalEnemyMissileAt = Time.unscaledTime + (_diff == AC4Difficulty.HeIsHim ? 0.18f : (_diff == AC4Difficulty.Raven ? 0.24f : (_diff == AC4Difficulty.Hard ? 0.30f : 0.42f)));
 
             Vector3 mPos = (muzzles != null && muzzles.Count > 0 && muzzles[0] != null)
                 ? muzzles[UnityEngine.Random.Range(0, muzzles.Count)].position
@@ -787,7 +921,7 @@ namespace ArmoredCore4NO
             float baseDmg = Mathf.Clamp(prof.Damage * GetDamageMultiplier() * 0.72f, 22f, 240f);
             float spd = Mathf.Clamp(prof.ProjectileSpeed > 1f ? prof.ProjectileSpeed * 0.90f : 185f, 130f, 340f);
             float maxSpd = Mathf.Clamp(prof.MissileMaxSpeed > spd ? prof.MissileMaxSpeed * 0.95f : spd * 1.35f, spd * 1.2f, 440f);
-            float turnDeg = Mathf.Clamp(prof.HomingTurnDeg * (_diff == AC4Difficulty.Raven ? 0.92f : 0.75f), 95f, 220f);
+            float turnDeg = Mathf.Clamp(prof.HomingTurnDeg * (_diff >= AC4Difficulty.Raven ? 0.94f : 0.75f), 95f, 235f);
             float blastR = Mathf.Clamp(prof.BlastRadius, 14f, 44f);
             Color col = prof.IsKojima ? new Color(0.25f, 1f, 0.72f) : (prof.IsPlasma ? new Color(0.45f, 0.75f, 1f) : new Color(1f, 0.4f, 0.2f));
             mis.InitMissile(transform, target, dir * spd, maxSpd, turnDeg, baseDmg, blastR, col, _unit.persistentID, flareable: true, countAsEnemyMissile: true);
