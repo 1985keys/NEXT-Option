@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>ArmoredCore4NO</AssemblyName>
     <Description>Armored Core 4 NEXT Integration for Nuclear Option</Description>
-    <Version>0.3.5</Version>
+    <Version>0.3.6</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <NoGameDir>C:\Program Files (x86)\Steam\steamapps\common\Nuclear Option</NoGameDir>

@@ -2,6 +2,10 @@
 
 Armored Core 4 / For Answer **NEXT** integration mod for **Nuclear Option 0.35.2** (BepInEx 5, Unity 6 / URP 17).
 
+## What's New in v0.3.6 (Hotfix)
+- **Fixed 150 MB `Agency FB` log spam & repeated/garbled orange HUD text**: `AC4HudDraw.InitFont()` now checks `Font.GetOSInstalledFontNames()` once and falls back cleanly to Unity's built-in font when `Agency FB` isn't installed, plus passes fresh `GUIContent` instances per label.
+- **Fixed Mirage `KeyNotFoundException` (`AC4NetStateMsg` / `AC4NetEventMsg`)**: Added explicit `Writer<T>` / `Reader<T>` serializers for all 6 custom multiplayer messages and gated state/event broadcasts on `IsMultiplayerActive`.
+
 ## What's New in v0.3.5
 - **Nuclear Option 0.35.2 Compatibility**: Migrated to `IDamageable.Break(Vector3, Vector3)`, updated `CombatAI.AnalyzeTarget` / `TargetSearchResults` patches, `Ship.unitName` / direct spawn transforms, `PhysicsMaterial`, and Unity 6 `Rigidbody.linearVelocity` / `linearDamping` / `angularDamping`.
 - **Fixed Per-Frame Grunt Serialization Error**: Registered `AC4_NORMAL_Definition` in `Encyclopedia.i.IndexLookup` so Mirage no longer throws every frame on `SyncVarSender.Update()`.

@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace ArmoredCore4NO
 {
-    [BepInPlugin("com.user.armoredcore4no", "Armored Core 4 NEXT NO", "0.3.5")]
+    [BepInPlugin("com.user.armoredcore4no", "Armored Core 4 NEXT NO", "0.3.6")]
     public class AC4Plugin : BaseUnityPlugin
     {
         public static AC4Plugin Instance { get; private set; }

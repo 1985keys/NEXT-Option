@@ -13,6 +13,7 @@ namespace ArmoredCore4NO
         private static Material _mat;
         private static readonly Dictionary<long, GUIStyle> _styles = new Dictionary<long, GUIStyle>();
         private static Font _font;
+        private static bool _fontInitialized;
 
         internal static float S = 1f;
         internal static float W = 1920f;
@@ -193,10 +194,28 @@ namespace ArmoredCore4NO
 
         internal static void InitFont(string[] names)
         {
-            if (_font != null) return;
+            if (_fontInitialized) return;
+            _fontInitialized = true;
             try
             {
-                _font = Font.CreateDynamicFontFromOSFont(names, 32);
+                string[] osFonts = Font.GetOSInstalledFontNames();
+                if (osFonts != null && osFonts.Length > 0 && names != null)
+                {
+                    var installed = new HashSet<string>(osFonts, StringComparer.OrdinalIgnoreCase);
+                    for (int i = 0; i < names.Length; i++)
+                    {
+                        string candidate = names[i];
+                        if (string.IsNullOrEmpty(candidate) || !installed.Contains(candidate))
+                            continue;
+                        Font f = Font.CreateDynamicFontFromOSFont(candidate, 32);
+                        if (f != null)
+                        {
+                            _font = f;
+                            _styles.Clear();
+                            break;
+                        }
+                    }
+                }
             }
             catch
             {
@@ -233,6 +252,7 @@ namespace ArmoredCore4NO
 
         internal static void Text(string s, float x, float y, int size, Color c, TextAnchor anchor = TextAnchor.UpperLeft, bool bold = false, bool shadow = true)
         {
+            if (string.IsNullOrEmpty(s)) return;
             GUIStyle style = Style(size, anchor, bold);
             float px = x * S;
             float py = y * S;
@@ -260,11 +280,11 @@ namespace ArmoredCore4NO
             if (shadow)
             {
                 style.normal.textColor = new Color(0f, 0f, 0f, c.a * 0.75f);
-                GUI.Label(new Rect(rect.x + 1.5f * S, rect.y + 1.5f * S, 2000f, 400f), s, style);
+                GUI.Label(new Rect(rect.x + 1.5f * S, rect.y + 1.5f * S, 2000f, 400f), new GUIContent(s), style);
             }
 
             style.normal.textColor = c;
-            GUI.Label(rect, s, style);
+            GUI.Label(rect, new GUIContent(s), style);
         }
     }
 }

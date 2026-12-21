@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Mirage;
+using Mirage.Serialization;
 using NuclearOption.Networking;
 using UnityEngine;
 
@@ -131,8 +132,99 @@ namespace ArmoredCore4NO
         private static readonly Dictionary<uint, RemoteNextEntry> _remotes = new Dictionary<uint, RemoteNextEntry>();
         private static readonly Dictionary<uint, AC4NetSpawnMsg> _serverKnownSpawns = new Dictionary<uint, AC4NetSpawnMsg>();
         private static bool _handlersRegistered;
+        private static bool _serializersRegistered;
         private static bool _syncRequested;
         private static float _stateSyncTimer;
+
+        private static void EnsureSerializers()
+        {
+            if (_serializersRegistered) return;
+            _serializersRegistered = true;
+
+            Writer<AC4NetRequestSyncMsg>.Write = (w, m) => w.WriteUInt32(m.requesterNetId);
+            Reader<AC4NetRequestSyncMsg>.Read = r => new AC4NetRequestSyncMsg { requesterNetId = r.ReadUInt32() };
+
+            Writer<AC4NetSpawnMsg>.Write = (w, m) =>
+            {
+                w.WriteUInt32(m.ownerNetId);
+                w.WriteString(m.name ?? "");
+                w.WriteString(m.factionName ?? "");
+                w.WriteInt32(m.headId); w.WriteInt32(m.coreId); w.WriteInt32(m.armsId); w.WriteInt32(m.legsId); w.WriteInt32(m.boosterId);
+                w.WriteInt32(m.armUnitRId); w.WriteInt32(m.armUnitLId); w.WriteInt32(m.backUnitRId); w.WriteInt32(m.backUnitLId); w.WriteInt32(m.shoulderId);
+                w.WriteInt32(m.hangerRId); w.WriteInt32(m.hangerLId);
+                w.WriteString(m.baseHex ?? ""); w.WriteString(m.aidHex ?? ""); w.WriteString(m.supportHex ?? "");
+                w.WriteString(m.optionalHex ?? ""); w.WriteString(m.jointHex ?? ""); w.WriteString(m.eyeHex ?? "");
+                w.WriteString(m.emblemName ?? "");
+                w.WriteSingle(m.maxAP); w.WriteSingle(m.maxPA);
+                w.WriteVector3(m.pos); w.WriteSingle(m.yaw);
+            };
+            Reader<AC4NetSpawnMsg>.Read = r => new AC4NetSpawnMsg
+            {
+                ownerNetId = r.ReadUInt32(),
+                name = r.ReadString(),
+                factionName = r.ReadString(),
+                headId = r.ReadInt32(), coreId = r.ReadInt32(), armsId = r.ReadInt32(), legsId = r.ReadInt32(), boosterId = r.ReadInt32(),
+                armUnitRId = r.ReadInt32(), armUnitLId = r.ReadInt32(), backUnitRId = r.ReadInt32(), backUnitLId = r.ReadInt32(), shoulderId = r.ReadInt32(),
+                hangerRId = r.ReadInt32(), hangerLId = r.ReadInt32(),
+                baseHex = r.ReadString(), aidHex = r.ReadString(), supportHex = r.ReadString(),
+                optionalHex = r.ReadString(), jointHex = r.ReadString(), eyeHex = r.ReadString(),
+                emblemName = r.ReadString(),
+                maxAP = r.ReadSingle(), maxPA = r.ReadSingle(),
+                pos = r.ReadVector3(), yaw = r.ReadSingle()
+            };
+
+            Writer<AC4NetStateMsg>.Write = (w, m) =>
+            {
+                w.WriteUInt32(m.ownerNetId);
+                w.WriteVector3(m.pos); w.WriteVector3(m.vel);
+                w.WriteSingle(m.yaw); w.WriteSingle(m.aimPitch); w.WriteSingle(m.aimYaw);
+                w.WriteSingle(m.currentAP); w.WriteSingle(m.currentPA);
+                w.WriteBoolean(m.grounded); w.WriteBoolean(m.boostActive); w.WriteBoolean(m.overedBoost); w.WriteBoolean(m.vobActive);
+                w.WriteInt32(m.qbSeq); w.WriteInt32(m.qbDir);
+            };
+            Reader<AC4NetStateMsg>.Read = r => new AC4NetStateMsg
+            {
+                ownerNetId = r.ReadUInt32(),
+                pos = r.ReadVector3(), vel = r.ReadVector3(),
+                yaw = r.ReadSingle(), aimPitch = r.ReadSingle(), aimYaw = r.ReadSingle(),
+                currentAP = r.ReadSingle(), currentPA = r.ReadSingle(),
+                grounded = r.ReadBoolean(), boostActive = r.ReadBoolean(), overedBoost = r.ReadBoolean(), vobActive = r.ReadBoolean(),
+                qbSeq = r.ReadInt32(), qbDir = r.ReadInt32()
+            };
+
+            Writer<AC4NetDamageMsg>.Write = (w, m) =>
+            {
+                w.WriteUInt32(m.targetOwnerNetId);
+                w.WriteUInt32(m.dealerPersistentId);
+                w.WriteSingle(m.rawDamage); w.WriteSingle(m.paShred);
+                w.WriteBoolean(m.isNuclear);
+            };
+            Reader<AC4NetDamageMsg>.Read = r => new AC4NetDamageMsg
+            {
+                targetOwnerNetId = r.ReadUInt32(),
+                dealerPersistentId = r.ReadUInt32(),
+                rawDamage = r.ReadSingle(), paShred = r.ReadSingle(),
+                isNuclear = r.ReadBoolean()
+            };
+
+            Writer<AC4NetEventMsg>.Write = (w, m) =>
+            {
+                w.WriteUInt32(m.ownerNetId);
+                w.WriteByte(m.kind);
+                w.WriteVector3(m.pos); w.WriteVector3(m.dir);
+                w.WriteString(m.tag ?? "");
+            };
+            Reader<AC4NetEventMsg>.Read = r => new AC4NetEventMsg
+            {
+                ownerNetId = r.ReadUInt32(),
+                kind = r.ReadByte(),
+                pos = r.ReadVector3(), dir = r.ReadVector3(),
+                tag = r.ReadString()
+            };
+
+            Writer<AC4NetDespawnMsg>.Write = (w, m) => w.WriteUInt32(m.ownerNetId);
+            Reader<AC4NetDespawnMsg>.Read = r => new AC4NetDespawnMsg { ownerNetId = r.ReadUInt32() };
+        }
 
         public static bool IsMultiplayerActive
         {
@@ -157,6 +249,7 @@ namespace ArmoredCore4NO
 
         public static void EnsureHandlers()
         {
+            EnsureSerializers();
             if (_handlersRegistered) return;
             var nm = NetworkManagerNuclearOption.i;
             if (nm == null || !nm.IsNetworkActive) return;
@@ -254,6 +347,7 @@ namespace ArmoredCore4NO
         {
             var nm = NetworkManagerNuclearOption.i;
             if (nm == null || !nm.IsNetworkActive) return;
+            EnsureHandlers();
             uint myId = LocalPlayerNetId;
             if (myId == 0) return;
 
@@ -290,8 +384,10 @@ namespace ArmoredCore4NO
 
         public static void BroadcastEvent(AC4NetEventKind kind, Vector3 pos, Vector3 dir, string tag = "")
         {
+            if (!IsMultiplayerActive) return;
             var nm = NetworkManagerNuclearOption.i;
             if (nm == null || !nm.IsNetworkActive) return;
+            EnsureHandlers();
             uint myId = LocalPlayerNetId;
             if (myId == 0) return;
             var msg = new AC4NetEventMsg
@@ -329,8 +425,8 @@ namespace ArmoredCore4NO
                 }
             }
 
-            // Send local player NEXT state at ~18Hz
-            if (AC4Session.PlayerNext != null && AC4Session.PlayerMotor != null)
+            // Send local player NEXT state at ~18Hz (only when another peer is connected)
+            if (IsMultiplayerActive && AC4Session.PlayerNext != null && AC4Session.PlayerMotor != null)
             {
                 _stateSyncTimer -= dt;
                 if (_stateSyncTimer <= 0f)
