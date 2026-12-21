@@ -227,8 +227,10 @@ namespace ArmoredCore4NO
             s.bodyWeight = bodyWeight;
             s.stabilizerWeight = stabWeight;
 
-            // Tune helpers (0..50 points -> +0%..+12% scaled)
+            // Tune helpers (0..50 points -> +0%..+12% scaled) + Regulation preset
             float T(int idx) => lo.frsTuning != null && idx < lo.frsTuning.Length ? lo.frsTuning[idx] / 50f : 0f;
+            var reg = AC4RegulationDB.Get(AC4SaveData.Current?.regulation ?? AC4Regulation.Reg140);
+            s.totalAP = Mathf.RoundToInt(s.totalAP * reg.apMult);
 
             // 2D Center of Gravity (cgX: -Left/+Right, cgZ: -Back/+Front)
             float rawTorX = 0f;
@@ -261,14 +263,14 @@ namespace ArmoredCore4NO
             s.overweight = bodyWeight > s.maxPayload;
 
             // EN Output, EN Load ratio, and real recovery impact
-            s.enOutput = (int)((gn?.enOutput ?? 30000) * (1f + 0.12f * T(0)));
-            s.enCapacity = (int)((gn?.enCapacity ?? 85000) * (1f + 0.12f * T(1)));
+            s.enOutput = (int)((gn?.enOutput ?? 30000) * (1f + 0.14f * T(0)) * reg.enOutputMult);
+            s.enCapacity = (int)((gn?.enCapacity ?? 85000) * (1f + 0.14f * T(1)) * reg.enCapMult);
             s.enDeficit = s.enOutput <= s.totalEnDrain;
             s.enLoadRatio = s.totalEnDrain / Mathf.Max(1f, s.enOutput);
             int netEn = s.enOutput - s.totalEnDrain;
-            s.enRecovery = s.enDeficit
+            s.enRecovery = (int)((s.enDeficit
                 ? Mathf.Max(600, 1400 + netEn / 4)
-                : Mathf.Max(1600, netEn);
+                : Mathf.Max(1600, netEn)) * reg.enRegenMult);
             s.enEfficiency = s.enDeficit
                 ? Mathf.Clamp(0.72f - (s.enLoadRatio - 1f) * 1.15f, 0.42f, 0.72f)
                 : Mathf.Clamp(1.16f - s.enLoadRatio * 0.44f, 0.72f, 1.14f);
@@ -302,20 +304,20 @@ namespace ArmoredCore4NO
             s.sideThrust = sH * (1f + 0.12f * T(18)) * mobScale;
             s.backThrust = bH * (1f + 0.12f * T(19)) * mobScale;
 
-            s.mainQbThrust = mQ * (1f + 0.12f * T(20)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f);
-            s.sideQbThrust = sQ * (1f + 0.12f * T(21)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f);
-            s.backQbThrust = bQ * (1f + 0.12f * T(22)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f);
+            s.mainQbThrust = mQ * (1f + 0.12f * T(20)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f) * reg.qbThrustMult;
+            s.sideQbThrust = sQ * (1f + 0.12f * T(21)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f) * reg.qbThrustMult;
+            s.backQbThrust = bQ * (1f + 0.12f * T(22)) * Mathf.Clamp(wtRatio * 0.85f + 0.2f * s.enEfficiency, 0.55f, 1.45f) * reg.qbThrustMult;
 
-            s.obCruiseThrust = (ob?.flyPower ?? 25000) * (1f + 0.15f * T(23));
-            s.obBurstThrust = (ob?.firstPower ?? 45000) * (1f + 0.12f * T(23));
+            s.obCruiseThrust = (ob?.flyPower ?? 25000) * (1f + 0.15f * T(23)) * reg.obSpeedMult;
+            s.obBurstThrust = (ob?.firstPower ?? 45000) * (1f + 0.12f * T(23)) * reg.obSpeedMult;
 
             float legSpd = lg?.movePerf ?? 2500;
             s.maxMoveSpeed = Mathf.Clamp(
-                (legSpd * 0.011f + s.mainHorizThrust * 0.0044f) * (0.82f + 0.20f * T(24)),
-                34f, 195f);
+                (legSpd * 0.011f + s.mainHorizThrust * 0.0044f) * (0.82f + 0.20f * T(24)) * reg.moveSpeedMult,
+                34f, 225f);
             s.turnSpeedDeg = Mathf.Clamp(
-                (lg?.turnPerf ?? 1600) * 0.088f * wtRatio * s.stabilityFactor * (0.80f + 0.22f * s.enEfficiency) * (1f + 0.15f * T(26)),
-                62f, 320f);
+                (lg?.turnPerf ?? 1600) * 0.088f * wtRatio * s.stabilityFactor * (0.80f + 0.22f * s.enEfficiency) * (1f + 0.15f * T(26)) * reg.turnSpeedMult,
+                62f, 360f);
             s.jumpSpeed = Mathf.Clamp((lg?.jumpPerf ?? 900) * 0.048f * wtRatio * Mathf.Clamp(s.enEfficiency, 0.72f, 1.12f), 16f, 72f);
 
             // Mach 1..2 Overed Boost curve: best ultra-lightweight/balanced/high-OB builds cap cleanly at Mach 2 (680.6 m/s)
@@ -330,7 +332,7 @@ namespace ArmoredCore4NO
 
             s.lockMax = Mathf.Clamp(fc?.lockMax ?? 8, 2, 16);
             s.lockRange = Mathf.Clamp(fc?.lockDist ?? 1000, 500f, 2200f);
-            s.lockTime = Mathf.Clamp(((fc?.secondLockTime ?? 40) / 60f) / Mathf.Clamp(s.weaponStability * (0.85f + 0.18f * s.enEfficiency), 0.65f, 1.25f), 0.14f, 1.6f);
+            s.lockTime = Mathf.Clamp(((fc?.secondLockTime ?? 40) / 60f) / Mathf.Clamp(s.weaponStability * (0.85f + 0.18f * s.enEfficiency) * (1f + 0.18f * T(27)), 0.65f, 1.45f), 0.10f, 1.6f);
             return s;
         }
     }

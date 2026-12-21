@@ -281,7 +281,7 @@ namespace ArmoredCore4NO
                 Vector3 targetPos = ac.transform.position + Vector3.up * 5.2f;
                 float projSpeed = muzzleVelocity;
                 if (muzzleRB != null)
-                    projSpeed += Vector3.Dot(muzzleRB.velocity, gun.transform.forward);
+                    projSpeed += Vector3.Dot(muzzleRB.linearVelocity, gun.transform.forward);
                 projSpeed = Mathf.Max(projSpeed, 25f);
 
                 float safeDrag = Mathf.Max(dragCoef, 0.0001f);
@@ -348,7 +348,7 @@ namespace ArmoredCore4NO
 
                 Vector3 tVel = AC4FCS.GetUnitVelocity(currentTarget);
                 Vector3 sVel = (attachedUnit != null && attachedUnit.speed >= 1f && attachedUnit.rb != null)
-                    ? attachedUnit.rb.velocity
+                    ? attachedUnit.rb.linearVelocity
                     : Vector3.zero;
 
                 if (weaponInfo.missile)
@@ -640,7 +640,7 @@ namespace ArmoredCore4NO
         [HarmonyPatch(typeof(CombatAI), nameof(CombatAI.AnalyzeTarget))]
         private static class CombatAI_AnalyzeTarget_Patch
         {
-            static void Postfix(WeaponStation weaponStation, Unit analyzer, TrackingInfo trackingInfo, float armorTierOptimism, float targetDistance, float maxRangeMultiplier, ref OpportunityThreat __result)
+            static void Postfix(WeaponStation weaponStation, Unit analyzer, TrackingInfo trackingInfo, ref bool waitingForAlliedAttacks, float armorTierOptimism, float targetDistance, float maxRangeMultiplier, ref OpportunityThreat __result)
             {
                 if ((AC4NextUnit.ActiveNextUnits.Count == 0 && AC4ArmsFortUnit.ActiveAFs.Count == 0) || trackingInfo == null || weaponStation == null || weaponStation.Cargo)
                     return;
@@ -672,6 +672,7 @@ namespace ArmoredCore4NO
                     float opp = Mathf.Max(__result.opportunity, 45f) * mult * distFactor;
                     float thr = Mathf.Max(__result.threat, 60f) * 16f;
                     __result = new OpportunityThreat(opp, thr);
+                    waitingForAlliedAttacks = false;
                     return;
                 }
 
@@ -686,6 +687,7 @@ namespace ArmoredCore4NO
                     float opp = Mathf.Max(__result.opportunity, 40f) * (isPlayerNext ? 250f : 65f) * distFactor;
                     float thr = Mathf.Max(__result.threat, 50f) * (isPlayerNext ? 25f : 12f);
                     __result = new OpportunityThreat(opp, thr);
+                    waitingForAlliedAttacks = false;
                     return;
                 }
 
@@ -705,6 +707,7 @@ namespace ArmoredCore4NO
                     float opp = Mathf.Max(baseOpp * (isPlayerNext ? 10f : 8f), 32f) * distFactor * roleWeight;
                     float thr = Mathf.Max(__result.threat, 15f) * 4f + 10f;
                     __result = new OpportunityThreat(opp, thr);
+                    waitingForAlliedAttacks = false;
                 }
             }
         }
@@ -774,7 +777,7 @@ namespace ArmoredCore4NO
                         if (st.WeaponInfo.energy && searcher.GetPowerSupply().GetCharge() < 0.4f)
                             continue;
 
-                        OpportunityThreat ot = CombatAI.AnalyzeTarget(st, searcher, track, 0f, dist, isGroundNaval ? 1.25f : 1.5f);
+                        OpportunityThreat ot = CombatAI.AnalyzeTarget(st, searcher, track, out _, 0f, dist, isGroundNaval ? 1.25f : 1.5f);
                         float score = ot.opportunity * (1f + ot.threat) / Mathf.Max(dist, 50f);
                         if (isAf) score *= 0.85f;
                         if (dist > st.WeaponInfo.targetRequirements.maxRange * 1.2f)
@@ -791,7 +794,7 @@ namespace ArmoredCore4NO
 
                 if (bestTarget != null && bestStation != null && (isGroundNaval || bestOpp > 0f))
                 {
-                    __result = new CombatAI.TargetSearchResults(bestTarget, bestStation, Mathf.Max(bestOpp, 100f), false);
+                    __result = new CombatAI.TargetSearchResults(bestTarget, bestStation, Mathf.Max(bestOpp, 100f), false, false);
                 }
             }
         }
@@ -1356,7 +1359,7 @@ namespace ArmoredCore4NO
                 {
                     WeaponStation st = stationList[i];
                     if (st == null || st.Ammo <= 0 || st.Cargo) continue;
-                    OpportunityThreat ot = CombatAI.AnalyzeTarget(st, searcher, track, 0f, dist, 1.5f);
+                    OpportunityThreat ot = CombatAI.AnalyzeTarget(st, searcher, track, out _, 0f, dist, 1.5f);
                     if (ot.opportunity > bestOpp)
                     {
                         bestOpp = ot.opportunity;
@@ -1365,7 +1368,7 @@ namespace ArmoredCore4NO
                 }
 
                 if (bestStation != null)
-                    __result = new CombatAI.TargetSearchResults(AC4Session.PlayerUnit, bestStation, Mathf.Max(bestOpp, 150f), __result.outOfAmmo);
+                    __result = new CombatAI.TargetSearchResults(AC4Session.PlayerUnit, bestStation, Mathf.Max(bestOpp, 150f), __result.outOfAmmo, false);
             }
             catch { }
         }

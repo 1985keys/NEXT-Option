@@ -55,9 +55,10 @@ namespace ArmoredCore4NO
             currentEN = maxEN;
             enRecoveryPerSec = Mathf.Max(2000f, specs.enRecovery);
 
-            maxPA = Mathf.Max(1500f, specs.paMax);
+            var reg = AC4RegulationDB.Current;
+            maxPA = Mathf.Max(1500f, specs.paMax * reg.paMult);
             currentPA = maxPA;
-            paRegenPerSec = Mathf.Max(120f, specs.paRegenPerSec);
+            paRegenPerSec = Mathf.Max(120f, specs.paRegenPerSec * reg.paMult);
             paAntiDiffuse = Mathf.Clamp01(specs.paAntiDiffuse / 900f);
             paBroken = false;
             paBreakCooldown = 0f;
@@ -269,6 +270,42 @@ namespace ArmoredCore4NO
             paBreakCooldown = 5.5f;
             aaCooldown = AACooldownMax;
             return true;
+        }
+
+        public float ApplyKillRecovery(float apFraction, float paFraction, string label)
+        {
+            if (apFraction <= 0f && paFraction <= 0f) return 0f;
+            float regMult = AC4RegulationDB.Current.killRecoveryMult;
+            float apGain = maxAP * Mathf.Clamp01(apFraction * regMult);
+            float prevAp = currentAP;
+            currentAP = Mathf.Min(maxAP, currentAP + apGain);
+            float actualAp = currentAP - prevAp;
+
+            float paGain = maxPA * Mathf.Clamp01(paFraction * regMult);
+            if (paBroken && paGain >= maxPA * 0.12f)
+            {
+                paBroken = false;
+                paBreakCooldown = 0f;
+            }
+            currentPA = Mathf.Min(maxPA, currentPA + paGain);
+            if (currentAP > maxAP * 0.55f) _voiceWarned50 = false;
+            if (currentAP > maxAP * 0.35f) _voiceWarned30 = false;
+            if (currentAP > maxAP * 0.18f) _voiceWarned10 = false;
+            if (currentPA > maxPA * 0.32f) _voiceWarnedPaWeak = false;
+            return actualAp;
+        }
+
+        public void ApplyKojimaContamination(float dt, float intensity = 1f)
+        {
+            float paDrain = Mathf.Max(85f, maxPA * 0.08f) * intensity * dt;
+            currentPA = Mathf.Max(0f, currentPA - paDrain);
+            if (currentPA <= 1f && !paBroken)
+            {
+                paBroken = true;
+                paBreakCooldown = 3.2f;
+            }
+            if (paBroken)
+                currentAP = Mathf.Max(1f, currentAP - Mathf.Max(45f, maxAP * 0.008f) * intensity * dt);
         }
     }
 }

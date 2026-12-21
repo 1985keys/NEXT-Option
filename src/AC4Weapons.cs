@@ -216,6 +216,13 @@ namespace ArmoredCore4NO
                 }
             }
 
+            if (inputOpen)
+            {
+                if (Input.GetKeyDown(KeyCode.U)) PurgeSmartWeapon();
+                if (Input.GetKeyDown(KeyCode.Alpha4)) SwapHangarWeapon(true);
+                if (Input.GetKeyDown(KeyCode.Alpha5)) SwapHangarWeapon(false);
+            }
+
             TickSlot(slotArmR, dt, holdR);
             TickSlot(slotArmL, dt, holdL);
             TickSlot(slotBackR, dt, holdBR);
@@ -380,7 +387,11 @@ namespace ArmoredCore4NO
                 float mRel = st.Profile.MagReloadSec;
                 if (mRel > 0.05f)
                 {
-                    st.magReloadTimer = Mathf.Clamp(mRel, 0.4f, 3.0f);
+                    float relScale = AC4RegulationDB.Current.reloadMult;
+            var loRel = AC4SaveData.Current?.activeLoadout;
+            if (loRel?.frsTuning != null && loRel.frsTuning.Length > 28)
+                relScale /= (1f + 0.16f * (loRel.frsTuning[28] / 50f));
+            st.magReloadTimer = Mathf.Clamp(mRel * relScale, 0.35f, 3.0f);
                     if (st.part.weapon.reloadSe >= 0)
                         AC4SfxBank.PlayCue("se_weapon", st.part.weapon.reloadSe, transform.position, 0.7f);
                     if (st.maxMag > 0 && st.part.weapon.magReloadFrames <= 0)
@@ -689,7 +700,7 @@ namespace ArmoredCore4NO
             Vector3 center = transform.position + transform.forward * (range * 0.45f) + Vector3.up * 5f;
             float hitRadius = range * 0.75f;
             float hitRadiusSqr = hitRadius * hitRadius;
-            float dmg = prof.Damage;
+            float dmg = prof.Damage * AC4RegulationDB.Current.bladeMult;
             PersistentID dealerId = AC4Session.PlayerUnitId;
             _unitScratch.Clear();
             if (NetworkSceneSingleton<LevelInfo>.i != null)
@@ -858,8 +869,8 @@ namespace ArmoredCore4NO
                     Vector3 toSender = (tgtPos - m.transform.position).normalized;
                     if (m.rb != null)
                     {
-                        float spd = Mathf.Max(m.rb.velocity.magnitude, 240f);
-                        m.rb.velocity = toSender * spd;
+                        float spd = Mathf.Max(m.rb.linearVelocity.magnitude, 240f);
+                        m.rb.linearVelocity = toSender * spd;
                         m.rb.angularVelocity = Vector3.zero;
                         m.transform.rotation = Quaternion.LookRotation(toSender);
                     }
@@ -1045,6 +1056,126 @@ namespace ArmoredCore4NO
             var unit = col.GetComponentInParent<Unit>();
             if (unit != null)
                 ApplyUnitAreaDamage(unit, pierce, blast, blast * 0.3f, impact, dealerId);
+        }
+
+        public int RecoverAmmoOnKill(float fraction)
+        {
+            if (fraction <= 0f) return 0;
+            int totalAdded = 0;
+            AC4WeaponSlotState[] slots = { slotArmR, slotArmL, slotBackR, slotBackL, slotShoulder };
+            for (int i = 0; i < slots.Length; i++)
+            {
+                var st = slots[i];
+                if (st?.part?.weapon == null) continue;
+                int maxTotal = Mathf.Max(1, st.part.weapon.magBullets * st.part.weapon.magCartridges);
+                if (st.ammo >= maxTotal) continue;
+                int add = Mathf.Max(1, Mathf.RoundToInt(maxTotal * fraction));
+                int next = Mathf.Min(maxTotal, st.ammo + add);
+                totalAdded += next - st.ammo;
+                st.ammo = next;
+                st.magAmmo = Mathf.Min(st.maxMag, Mathf.Max(st.magAmmo, st.ammo));
+            }
+            return totalAdded;
+        }
+
+        public bool PurgeSmartWeapon()
+        {
+            AC4WeaponSlotState[] order = { slotBackR, slotBackL, slotShoulder, slotArmR, slotArmL };
+            // 1. Prefer empty weapons first
+            for (int i = 0; i < order.Length; i++)
+            {
+                var st = order[i];
+                if (st?.part != null && st.ammo <= 0)
+                    return PurgeWeaponSlot(st.slotName);
+            }
+            // 2. Otherwise purge heaviest equipped back/shoulder/arm weapon
+            AC4WeaponSlotState heaviest = null;
+            for (int i = 0; i < order.Length; i++)
+            {
+                var st = order[i];
+                if (st?.part == null) continue;
+                if (heaviest == null || st.part.weight > heaviest.part.weight)
+                    heaviest = st;
+            }
+            return heaviest != null && PurgeWeaponSlot(heaviest.slotName);
+        }
+
+        public bool PurgeWeaponSlot(string slotName)
+        {
+            AC4WeaponSlotState st = slotName switch
+            {
+                "arm_r" => slotArmR,
+                "arm_l" => slotArmL,
+                "back_r" => slotBackR,
+                "back_l" => slotBackL,
+                "shoulder" => slotShoulder,
+                _ => null
+            };
+            if (st?.part == null) return false;
+            string purgedName = st.part.name;
+
+            if (_h != null && _h.parts.TryGetValue(slotName, out var inst) && inst?.rootTransform != null)
+            {
+                GameObject debris = inst.rootTransform.gameObject;
+                _h.parts.Remove(slotName);
+                debris.transform.SetParent(null, true);
+                var td = debris.AddComponent<AC4DebrisProp>();
+                Vector3 kick = transform.right * (st.isRight ? 18f : -18f) + Vector3.up * 12f - transform.forward * 10f;
+                td.velocity = (_motor != null ? _motor.velocity * 0.45f : Vector3.zero) + kick;
+                td.angularVel = new Vector3(85f, 120f, 65f);
+                td.life = 14f;
+                AC4VfxBank.SpawnPaHitSpark(debris.transform.position, new Color(1f, 0.78f, 0.35f), Vector3.up, false);
+            }
+
+            // Clear slot state
+            if (slotName == "arm_r") slotArmR = null;
+            else if (slotName == "arm_l") slotArmL = null;
+            else if (slotName == "back_r") slotBackR = null;
+            else if (slotName == "back_l") slotBackL = null;
+            else if (slotName == "shoulder") slotShoulder = null;
+
+            // Recalculate effective weight & EN drain immediately!
+            var baseLo = AC4SaveData.CloneLoadout(AC4SaveData.Current?.activeLoadout);
+            if (slotArmR == null) baseLo.armUnitRId = 0;
+            if (slotArmL == null) baseLo.armUnitLId = 0;
+            if (slotBackR == null) baseLo.backUnitRId = 0;
+            if (slotBackL == null) baseLo.backUnitLId = 0;
+            if (slotShoulder == null) baseLo.shoulderId = 0;
+            _specs = AC4Catalog.ComputeSpecs(baseLo);
+            _motor?.UpdateSpecs(_specs);
+
+            AC4SfxBank.PlayCue("se_bombs", 1, transform.position, 0.72f);
+            AC4Session.SetToast($"PURGED {purgedName} — WEIGHT {_specs.totalWeight:N0}", 2.4f);
+            AC4Multiplayer.BroadcastEvent(AC4NetEventKind.Purge, transform.position, Vector3.up, slotName);
+            return true;
+        }
+
+        public bool SwapHangarWeapon(bool rightSide)
+        {
+            var lo = AC4SaveData.Current?.activeLoadout;
+            if (lo == null) return false;
+            int hangarId = rightSide ? lo.hangerRId : lo.hangerLId;
+            if (hangarId <= 0)
+            {
+                AC4Session.SetToast($"No {(rightSide ? "RIGHT" : "LEFT")} hangar spare equipped.", 2.0f);
+                return false;
+            }
+            var spare = AC4Catalog.GetPart("arm_unit", hangarId);
+            if (spare?.weapon == null) return false;
+
+            string slotName = rightSide ? "arm_r" : "arm_l";
+            var curSlot = rightSide ? slotArmR : slotArmL;
+            if (curSlot?.part != null)
+                PurgeWeaponSlot(slotName);
+
+            var muzzles = rightSide ? _h?.muzzleR : _h?.muzzleL;
+            var newSlot = BuildSlot(slotName, spare, muzzles, rightSide);
+            if (rightSide) { slotArmR = newSlot; lo.hangerRId = 0; }
+            else { slotArmL = newSlot; lo.hangerLId = 0; }
+
+            AC4SfxBank.PlayCue("se_ac", 12, transform.position, 0.85f);
+            AC4Session.SetToast($"HANGAR DRAW ({(rightSide ? "R" : "L")}): {spare.name}", 2.5f);
+            return true;
         }
     }
 

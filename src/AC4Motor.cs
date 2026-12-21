@@ -24,6 +24,10 @@ namespace ArmoredCore4NO
         public bool isGrounded;
         public bool isQuickBoosting;
         public bool isOveredBoosting;
+        public bool isVobActive;
+        public float vobTimer;
+        public float vobMaxDuration = 7.5f;
+        public float quickTurnCooldown;
         public float obChargeTimer;
         public float qbTimer;
         public float qbCooldown;
@@ -36,9 +40,12 @@ namespace ArmoredCore4NO
 
         private float _altAboveGround;
         private float _stepSfxTimer;
+        private float _wakeVfxTimer;
         private Vector3 _qbVel;
         private bool _wasGrounded = true;
         private bool _wasBoostThrusting;
+        private GameObject _vobRig;
+        private bool _vobSpent;
 
         private static readonly RaycastHit[] _rayHits = new RaycastHit[32];
         private static readonly Collider[] _overlapCols = new Collider[24];
@@ -57,8 +64,8 @@ namespace ArmoredCore4NO
 
             _rb = gameObject.GetComponent<Rigidbody>() ?? gameObject.AddComponent<Rigidbody>();
             _rb.mass = Mathf.Max(8f, specs.totalWeight * 0.001f);
-            _rb.drag = 0f;
-            _rb.angularDrag = 0f;
+            _rb.linearDamping = 0f;
+            _rb.angularDamping = 0f;
             _rb.useGravity = false;
             _rb.isKinematic = true; // Custom controller handles physics directly; prevents PhysX/Transform jitter
             _rb.interpolation = RigidbodyInterpolation.None;
@@ -96,6 +103,10 @@ namespace ArmoredCore4NO
                 autoFlareToggle = Input.GetKeyDown(KeyCode.C);
                 toggleBoost = Input.GetKeyDown(KeyCode.G);
                 if (Input.GetKeyDown(KeyCode.K)) Unstuck();
+                if (Input.GetKeyDown(KeyCode.J)) ToggleOrJettisonVob();
+                if (Input.GetKeyDown(KeyCode.Z)) TriggerQuickTurn(180f, playerControlled);
+                if (Input.GetKeyDown(KeyCode.LeftBracket)) TriggerQuickTurn(-90f, playerControlled);
+                if (Input.GetKeyDown(KeyCode.RightBracket)) TriggerQuickTurn(90f, playerControlled);
             }
 
             if (autoFlareToggle)
@@ -114,9 +125,11 @@ namespace ArmoredCore4NO
 
             if (toggleBoost) boostActive = !boostActive;
 
-            float enCostMult = (_specs.enDeficit || _specs.enEfficiency <= 0f)
+            if (quickTurnCooldown > 0f) quickTurnCooldown -= dt;
+            if (_wakeVfxTimer > 0f) _wakeVfxTimer -= dt;
+            float enCostMult = ((_specs.enDeficit || _specs.enEfficiency <= 0f)
                 ? 1.40f
-                : Mathf.Clamp(1.06f / _specs.enEfficiency, 0.80f, 1.40f);
+                : Mathf.Clamp(1.06f / _specs.enEfficiency, 0.80f, 1.40f)) * AC4RegulationDB.Current.qbEnCostMult;
             float enPerfThrustMult = _specs.enDeficit ? 0.62f : Mathf.Clamp(0.75f + 0.27f * _specs.enEfficiency, 0.65f, 1.10f);
 
             // Smooth yaw turn toward camera aim (degraded when unstabilized or overweight)
@@ -164,6 +177,7 @@ namespace ArmoredCore4NO
                 AC4SfxBank.PlayCue("se_bombs", 5, transform.position, 1.0f);
                 if (playerControlled) AC4VoiceManager.Play("assault_armor", 20f);
                 ApplyAssaultArmorDamage(aaPower, 115f);
+                AC4Multiplayer.BroadcastEvent(AC4NetEventKind.AssaultArmor, transform.position + Vector3.up * 5f, Vector3.up);
             }
 
             // Quick Boost directional dash (LeftShift) with AC4 2nd-Stage chain boost
@@ -175,8 +189,11 @@ namespace ArmoredCore4NO
             if (qbTap && qbCooldown <= 0f)
             {
                 bool isSecondStage = secondStageWindow > 0f && secondStageWindow < 0.22f;
-                float stageMul = isSecondStage ? 1.38f : 1.0f;
-                if (_res.ConsumeEN(4500f * enCostMult))
+                Vector3 wallNormal = Vector3.up;
+                bool wallKick = (AC4SaveData.Current?.allowWallKick ?? true) && IsNearBounceSurface(out wallNormal);
+                float stageMul = (isSecondStage ? 1.38f : 1.0f) * (wallKick ? 1.28f : 1.0f);
+                float enNeed = (wallKick ? 2200f : 4500f) * enCostMult;
+                if (_res.ConsumeEN(enNeed))
                 {
                     Vector2 in2 = new Vector2(strafe, fwd);
                     if (in2.sqrMagnitude < 0.05f) in2 = new Vector2(0f, 1f);
@@ -190,11 +207,13 @@ namespace ArmoredCore4NO
                     float basePower = qbDir == 0 ? _specs.mainQbThrust
                                     : qbDir == 1 ? _specs.backQbThrust
                                     : _specs.sideQbThrust;
-                    float qbSpeed = Mathf.Clamp(basePower * 0.0034f * stageMul * _specs.stabilityFactor, 85f, 290f);
+                    float qbSpeed = Mathf.Clamp(basePower * 0.0034f * stageMul * _specs.stabilityFactor, 85f, 340f);
 
                     Vector3 worldDir = transform.TransformDirection(new Vector3(in2.x, 0f, in2.y)).normalized;
+                    if (wallKick && Vector3.Dot(worldDir, wallNormal) < 0.15f)
+                        worldDir = (worldDir + wallNormal * 0.9f).normalized;
                     _qbVel = worldDir * qbSpeed;
-                    velocity = new Vector3(_qbVel.x, Mathf.Max(velocity.y, 4f), _qbVel.z);
+                    velocity = new Vector3(_qbVel.x, Mathf.Max(velocity.y, wallKick ? 16f : 4f), _qbVel.z);
 
                     qbTimer = 0.22f;
                     qbCooldown = 0.24f;
@@ -203,10 +222,13 @@ namespace ArmoredCore4NO
                     isQuickBoosting = true;
                     isOveredBoosting = false;
 
-                    AC4VfxBank.SpawnQuickBoostBurst(transform.position + Vector3.up * 5.2f, -worldDir,
-                        isSecondStage ? new Color(1f, 0.55f, 0.15f) : new Color(0.35f, 0.85f, 1.0f),
-                        isSecondStage ? 1.55f : 1.15f);
-                    AC4SfxBank.PlayCue("se_booster", isSecondStage ? 9 : 3, transform.position, 0.85f, 1.0f, 35f, 900f, 0f, is2D: playerControlled);
+                    Color qbCol = wallKick ? new Color(1f, 0.92f, 0.35f)
+                        : (isSecondStage ? new Color(1f, 0.55f, 0.15f) : new Color(0.35f, 0.85f, 1.0f));
+                    AC4VfxBank.SpawnQuickBoostBurst(transform.position + Vector3.up * 5.2f, -worldDir, qbCol,
+                        wallKick ? 1.65f : (isSecondStage ? 1.55f : 1.15f));
+                    if (wallKick && playerControlled)
+                        AC4Session.SetToast("WALL-KICK BOOST!", 1.1f);
+                    AC4SfxBank.PlayCue("se_booster", isSecondStage ? 9 : 3, transform.position, 0.85f, wallKick ? 1.15f : 1.0f, 35f, 900f, 0f, is2D: playerControlled);
                 }
             }
 
@@ -215,7 +237,26 @@ namespace ArmoredCore4NO
             boostInputDirLocal = boostActive ? desiredLocalInput : Vector3.zero;
             bool drainingEn = false;
 
-            if (isOveredBoosting)
+            if (isVobActive)
+            {
+                vobTimer -= dt;
+                float vobPitch = Mathf.Clamp(aimPitchDeg, -35f, 35f);
+                Vector3 vobDir = Quaternion.Euler(vobPitch, aimYawDeg, 0f) * Vector3.forward;
+                if (isGrounded && vobDir.y < 0.02f) vobDir.y = 0.02f;
+                vobDir.Normalize();
+                Vector3 targetVel = vobDir * 780f; // Mach ~2.3 Vanguard Overed Boost
+                velocity = Vector3.Lerp(velocity, targetVel, dt * 3.2f);
+                isGrounded = false;
+                _wasGrounded = false;
+                if (_wakeVfxTimer <= 0f)
+                {
+                    _wakeVfxTimer = 0.07f;
+                    AC4VfxBank.SpawnQuickBoostBurst(transform.position + Vector3.up * 5.4f - transform.forward * 5.5f, -vobDir, new Color(0.45f, 0.92f, 1.0f), 2.35f);
+                }
+                if (vobTimer <= 0f)
+                    JettisonVob(auto: true);
+            }
+            else if (isOveredBoosting)
             {
                 float obPitch = Mathf.Clamp(aimPitchDeg, -60f, 60f);
                 Vector3 aimFwd3D = Quaternion.Euler(obPitch, aimYawDeg, 0f) * Vector3.forward;
@@ -325,6 +366,16 @@ namespace ArmoredCore4NO
 
             // Apply motion with 3D building/wall sweep + depenetration, then conform to ground/roof surface
             Vector3 sweptPos = MoveAndCollide(transform.position, ref velocity, dt);
+            float hSpdSq = velocity.x * velocity.x + velocity.z * velocity.z;
+            if (hSpdSq > 115f * 115f && sweptPos.y - Datum.LocalSeaY < 26f && _wakeVfxTimer <= 0f)
+            {
+                _wakeVfxTimer = 0.08f;
+                Vector3 backDir = -new Vector3(velocity.x, 0f, velocity.z).normalized;
+                Vector3 side = transform.right * 3.4f;
+                Vector3 sprayBase = new Vector3(sweptPos.x, Datum.LocalSeaY + 0.8f, sweptPos.z);
+                AC4VfxBank.SpawnQuickBoostBurst(sprayBase + side, (backDir + Vector3.up * 0.42f).normalized, new Color(0.86f, 0.95f, 1.0f), 1.35f);
+                AC4VfxBank.SpawnQuickBoostBurst(sprayBase - side, (backDir + Vector3.up * 0.42f).normalized, new Color(0.86f, 0.95f, 1.0f), 1.35f);
+            }
             float probeTop = Mathf.Max(prevY, sweptPos.y) + (isGrounded ? 2.2f : 1.6f);
             float surfaceY = FindSurfaceY(new Vector3(sweptPos.x, probeTop - 1.6f, sweptPos.z), 1.6f, out Collider surfaceCol);
             if (isGrounded && !(isOveredBoosting && obChargeTimer <= 0f && velocity.y > 2f))
@@ -687,6 +738,148 @@ namespace ArmoredCore4NO
             }
 
             return pos;
+        }
+
+        private bool IsNearBounceSurface(out Vector3 bounceNormal)
+        {
+            bounceNormal = Vector3.up;
+            int cnt = Physics.OverlapSphereNonAlloc(transform.position + Vector3.up * 4.5f, 5.2f, _overlapCols, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            for (int i = 0; i < cnt; i++)
+            {
+                var c = _overlapCols[i];
+                if (c == null || c.transform.IsChildOf(transform)) continue;
+                Vector3 closest = c.ClosestPoint(transform.position + Vector3.up * 4.5f);
+                Vector3 diff = (transform.position + Vector3.up * 4.5f) - closest;
+                if (diff.sqrMagnitude > 0.01f && diff.sqrMagnitude < 25f)
+                {
+                    bounceNormal = diff.normalized;
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public void TriggerQuickTurn(float angleDeg, bool playerControlled)
+        {
+            if (quickTurnCooldown > 0f || _res == null) return;
+            if (!_res.ConsumeEN(2600f * AC4RegulationDB.Current.qbEnCostMult)) return;
+            yawDeg += angleDeg;
+            transform.rotation = Quaternion.Euler(0f, yawDeg, 0f);
+            if (playerControlled && AC4Camera.Active)
+                AC4Camera.AddYawOffset(angleDeg);
+            quickTurnCooldown = 0.45f;
+            qbTriggerSeq++;
+            AC4VfxBank.SpawnQuickBoostBurst(transform.position + Vector3.up * 5.0f, -transform.forward, new Color(0.55f, 0.90f, 1.0f), 1.35f);
+            AC4SfxBank.PlayCue("se_booster", 6, transform.position, 0.8f, 1.15f, 25f, 700f, 0f, is2D: playerControlled);
+            if (playerControlled)
+                AC4Session.SetToast(Mathf.Abs(angleDeg) > 120f ? "QUICK TURN 180°" : (angleDeg < 0 ? "QUICK TURN LEFT" : "QUICK TURN RIGHT"), 0.8f);
+        }
+
+        public void ToggleOrJettisonVob()
+        {
+            if (isVobActive)
+            {
+                JettisonVob(auto: false);
+                return;
+            }
+            if (_vobSpent)
+            {
+                AC4Session.SetToast("VOB already jettisoned for this sortie.", 2.0f);
+                return;
+            }
+            ActivateVob(7.5f);
+        }
+
+        public void ActivateVob(float duration = 7.5f)
+        {
+            if (isVobActive || _vobSpent) return;
+            AttachVobMesh();
+            isVobActive = true;
+            isOveredBoosting = false;
+            vobTimer = duration;
+            vobMaxDuration = duration;
+            AC4SfxBank.PlayCue("se_booster", 13, transform.position, 1.0f, 0.88f, 35f, 1200f, 0f, is2D: true);
+            AC4VoiceManager.Play("overed_boost", 10f, highPriority: true);
+            AC4Session.SetToast("VANGUARD OVERED BOOST ENGAGED [J: Jettison]", 3.2f);
+            AC4Multiplayer.BroadcastEvent(AC4NetEventKind.VobStart, transform.position, transform.forward);
+        }
+
+        public void JettisonVob(bool auto)
+        {
+            isVobActive = false;
+            _vobSpent = true;
+            if (_vobRig != null)
+            {
+                var debris = _vobRig;
+                _vobRig = null;
+                debris.transform.SetParent(null, true);
+                var td = debris.AddComponent<AC4DebrisProp>();
+                td.velocity = velocity * 0.35f - transform.forward * 35f + Vector3.up * 18f;
+                td.angularVel = new Vector3(45f, 90f, 32f);
+                td.life = 14f;
+                AC4VfxBank.SpawnExplosion(debris.transform.position, 1.4f, new Color(1f, 0.65f, 0.25f), Vector3.up, false);
+            }
+            AC4SfxBank.PlayCue("se_bombs", 2, transform.position, 0.78f);
+            AC4Session.SetToast(auto ? "VOB AUTO-JETTISONED" : "VOB PACK JETTISONED", 2.2f);
+            AC4Multiplayer.BroadcastEvent(AC4NetEventKind.VobJettison, transform.position, -transform.forward);
+        }
+
+        public void UpdateSpecs(AC4Specs specs)
+        {
+            if (specs == null) return;
+            _specs = specs;
+            if (_rb != null) _rb.mass = Mathf.Max(8f, specs.totalWeight * 0.001f);
+        }
+
+        private void AttachVobMesh()
+        {
+            if (_vobRig != null) return;
+            var data = AC4BinaryLoader.LoadMesh("br9100");
+            if (data == null || data.submeshes.Count == 0) return;
+            _vobRig = new GameObject("AC4_VOB_Rig");
+            Transform parent = (_h != null && _h.parts.TryGetValue("core", out var cInst) && cInst?.rootTransform != null)
+                ? cInst.rootTransform : transform;
+            _vobRig.transform.SetParent(parent, false);
+            _vobRig.transform.localPosition = new Vector3(0f, 0.45f, -2.85f);
+            _vobRig.transform.localRotation = Quaternion.identity;
+            var sh = AC4Colorizer.GetMeshShader();
+            var mat = new Material(sh);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", new Color(0.24f, 0.27f, 0.30f));
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", 0.55f);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", 0.48f);
+            for (int i = 0; i < data.submeshes.Count; i++)
+            {
+                var sub = data.submeshes[i];
+                if (sub?.mesh == null) continue;
+                var go = new GameObject($"VOB_Sub_{i}");
+                go.transform.SetParent(_vobRig.transform, false);
+                go.AddComponent<MeshFilter>().sharedMesh = sub.mesh;
+                go.AddComponent<MeshRenderer>().sharedMaterial = mat;
+            }
+        }
+    }
+
+    public class AC4DebrisProp : MonoBehaviour
+    {
+        public Vector3 velocity;
+        public Vector3 angularVel;
+        public float life = 12f;
+
+        private void Update()
+        {
+            float dt = Time.deltaTime;
+            life -= dt;
+            if (life <= 0f) { Destroy(gameObject); return; }
+            velocity.y -= 18f * dt;
+            transform.position += velocity * dt;
+            transform.Rotate(angularVel * dt, Space.Self);
+            float floor = Datum.LocalSeaY + 0.5f;
+            if (transform.position.y < floor)
+            {
+                transform.position = new Vector3(transform.position.x, floor, transform.position.z);
+                velocity *= 0.2f;
+                angularVel *= 0.35f;
+            }
         }
     }
 }

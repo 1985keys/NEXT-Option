@@ -224,6 +224,26 @@ namespace ArmoredCore4NO
             return FinalizeSpawnedEnemyAC(pr, lo, specs, effDiff, handles, waveIdx, waveTotal, isAce);
         }
 
+        public static AC4EnemyAI SpawnNamedLynx(AC4PresetDef pr, string overrideName, AC4Difficulty diff, float customDist = 3800f, bool isAce = true)
+        {
+            if (pr == null || AC4Session.PlayerNext == null) return null;
+            var lo = AC4Catalog.LoadoutFromPreset(pr);
+            if (!string.IsNullOrEmpty(overrideName)) lo.name = overrideName;
+            var specs = AC4Catalog.ComputeSpecs(lo);
+            var handles = AC4Assembler.Assemble(lo, withColliders: true);
+            var ai = FinalizeSpawnedEnemyAC(pr, lo, specs, diff, handles, 0, 1, isAce);
+            if (ai != null && customDist > 500f && AC4Session.PlayerNext != null)
+            {
+                float ang = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+                Vector3 p = AC4Session.PlayerNext.transform.position + new Vector3(Mathf.Cos(ang) * customDist, 140f, Mathf.Sin(ang) * customDist);
+                if (Physics.Raycast(p + Vector3.up * 600f, Vector3.down, out RaycastHit hit, 3000f, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore))
+                    p.y = Mathf.Max(Datum.LocalSeaY + 18f, hit.point.y + 18f);
+                ai.transform.position = p;
+                ai.transform.LookAt(new Vector3(AC4Session.PlayerNext.transform.position.x, p.y, AC4Session.PlayerNext.transform.position.z));
+            }
+            return ai;
+        }
+
         private static AC4EnemyAI FinalizeSpawnedEnemyAC(AC4PresetDef pr, AC4Loadout lo, AC4Specs specs, AC4Difficulty diff, AC4AssemblyHandles handles, int waveIdx, int waveTotal, bool isAce = false)
         {
             if (handles == null || handles.root == null || AC4Session.PlayerNext == null || (!isAce && ActiveCount >= EffectiveMaxActiveEnemyACs(CurrentDifficulty)))

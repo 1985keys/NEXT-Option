@@ -474,7 +474,7 @@ namespace ArmoredCore4NO
             }
         }
 
-        public void Detach(Vector3 velocity, Vector3 angularVelocity) { }
+        public void Break(Vector3 velocity, Vector3 relativePos) { }
         public ArmorProperties GetArmorProperties() => GetSharedAfArmor();
         public Unit GetUnit() => AfUnit;
         public Transform GetTransform() => transform;
@@ -1094,11 +1094,10 @@ namespace ArmoredCore4NO
                 cRb.detectCollisions = false;
             }
 
+            carrierGo.transform.SetPositionAndRotation(anchorGo.transform.position, anchorGo.transform.rotation);
             carrierShip.NetworkHQ = _unit.RecordedHQ;
             carrierShip.NetworkUniqueName = $"AC4_MOTHERWILL_CARRIER_{_unit.persistentID}";
-            carrierShip.NetworkstartPosition = anchorGo.transform.GlobalPosition();
-            carrierShip.NetworkstartRotation = anchorGo.transform.rotation;
-            carrierShip.NetworkunitName = _def.DisplayName;
+            carrierShip.unitName = _def.DisplayName;
             carrierShip.skill = 1f;
 
             var host = carrierGo.AddComponent<AC4MotherwillCarrierHost>();
@@ -1823,7 +1822,7 @@ namespace ArmoredCore4NO
             string meshId, Transform hullT, Transform[] boneObjs,
             Dictionary<int, (Vector3 min, Vector3 max, float topY, bool valid)> kanpanDeckBounds)
         {
-            PhysicMaterial surfMat = GameAssets.i != null ? GameAssets.i.terrainMaterial : null;
+            PhysicsMaterial surfMat = GameAssets.i != null ? GameAssets.i.terrainMaterial : null;
             void MakeDeckBox(Transform p, string name, Vector3 center, Vector3 size)
             {
                 var go = new GameObject($"AF_DeckCol_{name}");
@@ -3305,7 +3304,7 @@ namespace ArmoredCore4NO
                 return;
             transform.SetPositionAndRotation(DeckAnchor.position, DeckAnchor.rotation);
             if (HostRb != null)
-                HostRb.velocity = OwnerAf.CurrentVelocity;
+                HostRb.linearVelocity = OwnerAf.CurrentVelocity;
         }
     }
 }

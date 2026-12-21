@@ -220,22 +220,6 @@ namespace ArmoredCore4NO
                                 $"[AC4 NEXT ERROR] Missing Assets folder at {AC4Plugin.AssetsDir}",
                                 _txtAmber);
                         }
-                        if (GameManager.gameState == GameState.Menu)
-                        {
-                            GUI.backgroundColor = new Color(0.12f, 0.38f, 0.30f, 0.92f);
-                            string btnTxt = $"  OPEN AC4 GARAGE [Shift+7]   |   NEXT: {AC4SaveData.Current?.activeLoadout?.name ?? "NEXT"}   |   AI: {AC4SaveData.Current?.difficulty}";
-                            if (GUI.Button(new Rect(14, Screen.height - 40, 620, 28), btnTxt))
-                                AC4GarageUI.Toggle();
-                            GUI.backgroundColor = Color.white;
-                        }
-                        else
-                        {
-                            string promptLine = $"[AC4 NEXT] Shift+7: Garage   |   Shift+8: {(AC4Session.PlayerNext != null ? "Board" : "Deploy")} {AC4SaveData.Current?.activeLoadout?.name ?? "NEXT"}";
-                            GUI.color = new Color(0f, 0.05f, 0.04f, 0.68f);
-                            GUI.DrawTexture(new Rect(14, Screen.height - 34, 650, 24), _whiteTex);
-                            GUI.color = Color.white;
-                            DrawShadowLabel(18, Screen.height - 31, 640, 24, promptLine, _txtGreen);
-                        }
                     }
                     return;
                 }

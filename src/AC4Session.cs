@@ -318,6 +318,8 @@ namespace ArmoredCore4NO
                     }
                 }
                 AC4Multiplayer.Tick(Time.deltaTime);
+                AC4MusicManager.Tick(Time.unscaledDeltaTime);
+                AC4KojimaZone.TickPlayerFlag();
             }
             catch (Exception ex)
             {
@@ -424,6 +426,7 @@ namespace ArmoredCore4NO
             var lo = AC4SaveData.Current.activeLoadout;
             PlayerSpecs = AC4Catalog.ComputeSpecs(lo);
             PlayerHandles = AC4Assembler.Assemble(lo, withColliders: true);
+            AC4EmblemManager.ApplyToAssembly(PlayerHandles, lo.emblemName);
             var root = PlayerHandles.root;
             root.transform.position = pos;
             root.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
@@ -487,6 +490,8 @@ namespace ArmoredCore4NO
                 AC4Camera.Reset(yaw);
                 SetToast($"DEPLOYED {lo.name}");
                 AC4SfxBank.Play2D("se_fe", 1, 0.7f);
+                if (AC4SaveData.Current?.vobOnDeploy ?? false)
+                    PlayerMotor?.ActivateVob(6.5f);
             }
             AC4Multiplayer.BroadcastLocalSpawn(lo, pos, yaw);
             SyncFlightControlsAndCursor();
@@ -1070,9 +1075,15 @@ namespace ArmoredCore4NO
         public AC4Resources resources;
         public Unit unit;
         public ArmorProperties armorProps;
+        public uint remoteOwnerNetId;
 
         public void TakeAC4Damage(float ac4Damage, float paShred, float rawRecordDmg, PersistentID dealerID)
         {
+            if (remoteOwnerNetId != 0)
+            {
+                AC4Multiplayer.SendDamageToRemoteOwner(remoteOwnerNetId, dealerID, ac4Damage, paShred, false);
+                return;
+            }
             if (resources == null) return;
             if (unit != null && dealerID.IsValid && dealerID != unit.persistentID)
                 unit.RecordDamage(dealerID, rawRecordDmg);
@@ -1104,6 +1115,11 @@ namespace ArmoredCore4NO
             if (unit != null && dealerID.IsValid && dealerID != unit.persistentID)
                 unit.RecordDamage(dealerID, noHp);
 
+            if (remoteOwnerNetId != 0)
+            {
+                AC4Multiplayer.SendDamageToRemoteOwner(remoteOwnerNetId, dealerID, rawAc4, shred, isNuclear);
+                return;
+            }
             resources.ApplyNuclearOptionDamage(rawAc4, shred, isBlast, dealerID, isNuclear);
         }
 
@@ -1129,7 +1145,7 @@ namespace ArmoredCore4NO
                 resources.ApplyNuclearOptionDamage(0f, convShred, isBlastOrShockwave: true, PersistentID.None, isNuclear: false);
         }
 
-        public void Detach(Vector3 velocity, Vector3 angularVelocity) { }
+        public void Break(Vector3 velocity, Vector3 relativePos) { }
         public ArmorProperties GetArmorProperties() => armorProps ??= AC4NextUnit.BuildNextArmorProperties(null);
         public Unit GetUnit() => unit;
         public float GetMass() => 18f;

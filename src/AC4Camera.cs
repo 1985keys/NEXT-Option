@@ -30,6 +30,11 @@ namespace ArmoredCore4NO
             TargetFixation = false;
         }
 
+        public static void AddYawOffset(float deltaDeg)
+        {
+            YawDeg += deltaDeg;
+        }
+
         public static void RestoreMenuCamera()
         {
             if (!_hasSavedMenuCam) return;

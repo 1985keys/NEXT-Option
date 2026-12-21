@@ -1,8 +1,17 @@
 # ArmoredCore4NO (NEXT-Option)
 
-Armored Core 4 / For Answer **NEXT** integration mod for **Nuclear Option** (BepInEx 5).
+Armored Core 4 / For Answer **NEXT** integration mod for **Nuclear Option 0.35.2** (BepInEx 5, Unity 6 / URP 17).
 
-> **Note:** Further development suspended till mod support for 0.35 is back.
+## What's New in v0.3.5
+- **Nuclear Option 0.35.2 Compatibility**: Migrated to `IDamageable.Break(Vector3, Vector3)`, updated `CombatAI.AnalyzeTarget` / `TargetSearchResults` patches, `Ship.unitName` / direct spawn transforms, `PhysicsMaterial`, and Unity 6 `Rigidbody.linearVelocity` / `linearDamping` / `angularDamping`.
+- **Fixed Per-Frame Grunt Serialization Error**: Registered `AC4_NORMAL_Definition` in `Encyclopedia.i.IndexLookup` so Mirage no longer throws every frame on `SyncVarSender.Update()`.
+- **VOB Drop-In (`J`)**: Strap-on `br9100` Vanguard Overed Boost pack reaching Mach ~2.3 with shock plumes and jettisonable debris.
+- **Weapon Purge (`U`), Hangar Swap (`4`/`5`), Quick Turn (`Z`, `[`/`]`), Wall-Kick QB & Water-Skimming Wake**.
+- **Kill Recovery**: Recover AP, PA, and a small amount of ammo on kills scaled by target class (vanilla, Normal/MT grunt, NEXT, Arms Fort).
+- **Regulation Presets (`1.00` / `1.15` / `1.20` / `1.40` / `For Answer`) & COAM-Backed FRS Memory Tuning** (16 sliders).
+- **Order Match Arena (`#10` → `#1` Named Lynx, 1v1 / 2v2)**, **Company Filter**, **Emblems / Decals**, **Loadout Share Codes (`AC4NO:...`)**, **Garage Lighting Presets & Test Fire**, **Kojima Contamination Zones**, **Dynamic BGM Player** (`Assets/bgm/`), and **2nd-Stage QB Timing Flash**.
+- **Multiplayer Visibility & Combat Overhaul**: Remote player ACs now register as full `AC4NextUnit`s (`UnitRegistry`, `FactionHQ`, `DynamicMap`, `IDamageable`) and sync on join (`AC4NetRequestSyncMsg`), allowing modded non-AC jet/heli pilots and AC pilots to see, radar-lock, missile, shoot, and fight each other (`AC4NetDamageMsg`, `AC4NetEventMsg` for AA/Purge/VOB).
+- **Cleaner UI**: Removed bottom main-menu and in-match keybind prompt overlays.
 
 ## Features
 - **Full AC4 NEXT Assembly, Main Menu Hangar & Garage (`Shift+7`)**: Swap Head, Core, Arms, Legs, FCS, Generator, Boosters, Arm Weapons, Back Units, Shoulder Units, Stabilizers, FRS tuning, NEXT naming, paint palettes, and difficulty (`Easy` / `Normal` / `Hard` / `Raven` / `He Is Him`) from both the Main Menu and in-mission.
@@ -27,13 +36,17 @@ Armored Core 4 / For Answer **NEXT** integration mod for **Nuclear Option** (Bep
 - `B` — Toggle Overed Boost (steers along crosshair)
 - `X` — Assault Armor Discharge
 - `V` — Deploy Flares (`C` to toggle Auto-Flares)
+- `J` — Activate / Jettison VOB (Vanguard Overed Boost)
+- `U` — Purge Weapon (empty first, or heaviest)
+- `4` / `5` — Swap Right / Left Hangar Spare Weapon
+- `Z` / `[` / `]` — Quick Turn 180° / Left 90° / Right 90°
 - `K` — Unstuck NEXT
 - `LMB` / `RMB` — Fire Right / Left Arm Weapon
 - `Q` (`1`) / `E` (`2`) — Fire Right / Left Back Weapon
 - `R` (`3`) — Trigger Shoulder Unit
 
 ## Installation (Release ZIP)
-Extract `NEXT-Option-v0.3.0.zip` directly into your Nuclear Option game folder so that `BepInEx\plugins\ArmoredCore4NO\ArmoredCore4NO.dll` and `BepInEx\plugins\ArmoredCore4NO\Assets\` sit inside your `Nuclear Option` directory.
+Extract `NEXT-Option-v0.3.5.zip` directly into your Nuclear Option game folder so that `BepInEx\plugins\ArmoredCore4NO\ArmoredCore4NO.dll` and `BepInEx\plugins\ArmoredCore4NO\Assets\` sit inside your `Nuclear Option` directory.
 
 ## Building from Source
 Requires **.NET SDK** (`netstandard2.1`) and **Nuclear Option** with **BepInEx 5** installed.

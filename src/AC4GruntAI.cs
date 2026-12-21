@@ -128,6 +128,40 @@ namespace ArmoredCore4NO
                     _cachedGruntDef.hostileIcon = donor.hostileIcon;
                 }
             }
+            if (Encyclopedia.i != null)
+            {
+                if (Encyclopedia.i.IndexLookup != null)
+                {
+                    var netDef = (INetworkDefinition)_cachedGruntDef;
+                    int? curIdx = netDef.LookupIndex;
+                    bool alreadyAtIdx = curIdx.HasValue
+                        && curIdx.Value >= 0
+                        && curIdx.Value < Encyclopedia.i.IndexLookup.Count
+                        && ReferenceEquals(Encyclopedia.i.IndexLookup[curIdx.Value], _cachedGruntDef);
+                    if (!alreadyAtIdx)
+                    {
+                        int existing = Encyclopedia.i.IndexLookup.IndexOf(_cachedGruntDef);
+                        if (existing >= 0)
+                        {
+                            netDef.LookupIndex = existing;
+                        }
+                        else
+                        {
+                            int newIdx = Encyclopedia.i.IndexLookup.Count;
+                            Encyclopedia.i.IndexLookup.Add(_cachedGruntDef);
+                            netDef.LookupIndex = newIdx;
+                        }
+                    }
+                }
+                if (Encyclopedia.Lookup != null)
+                {
+                    Encyclopedia.Lookup["AC4_NORMAL"] = _cachedGruntDef;
+                    Encyclopedia.Lookup[_cachedGruntDef.name] = _cachedGruntDef;
+                }
+                if (Encyclopedia.i.otherUnits != null && !Encyclopedia.i.otherUnits.Contains(_cachedGruntDef))
+                    Encyclopedia.i.otherUnits.Add(_cachedGruntDef);
+            }
+
             return _cachedGruntDef;
         }
 
@@ -304,7 +338,7 @@ namespace ArmoredCore4NO
             ai.ApplyDamage(Mathf.Clamp(overpressure * 0.18f, 0f, 600f));
         }
 
-        public void Detach(Vector3 velocity, Vector3 angularVelocity) { }
+        public void Break(Vector3 velocity, Vector3 relativePos) { }
         public ArmorProperties GetArmorProperties() => unit?.GruntArmor ?? new ArmorProperties();
         public Unit GetUnit() => unit;
         public float GetMass() => 9.5f;

@@ -268,7 +268,7 @@ namespace ArmoredCore4NO
         {
             if (u == null) return Vector3.zero;
             if (u is AC4NextUnit nextU) return nextU.CurrentVelocity;
-            return u.rb != null ? u.rb.velocity : Vector3.zero;
+            return u.rb != null ? u.rb.linearVelocity : Vector3.zero;
         }
 
         public static float SolveInterceptTime(Vector3 toTarget, Vector3 relVel, float projSpeed, float maxTime = 3.5f)

@@ -137,6 +137,7 @@ namespace ArmoredCore4NO
                 _studioCam.allowHDR = true;
                 recreated = true;
             }
+            ApplyStudioLighting(AC4SaveData.Current?.garageLighting ?? AC4GarageLighting.LineArkDaylight);
             if (_studioCam != null)
             {
                 _studioCam.targetTexture = _studioRT;
@@ -201,6 +202,7 @@ namespace ArmoredCore4NO
             _previewAnim = PreviewRoot.AddComponent<AC4Animator>();
             _previewAnim.Init(h);
             _previewAnim.UpdateMovementAndParts(Vector3.zero, 0f, true, false, 0, false, false, Vector3.zero, 0.016f);
+            AC4EmblemManager.ApplyToAssembly(h, lo?.emblemName ?? "");
 
             var rends = PreviewRoot.GetComponentsInChildren<Renderer>(true);
             Bounds b = new Bounds(PreviewRoot.transform.position + Vector3.up * 5.2f, new Vector3(4f, 9f, 4f));
@@ -294,6 +296,52 @@ namespace ArmoredCore4NO
                 UpdateStudioCameraTransform();
         }
 
+        public static void ApplyStudioLighting(AC4GarageLighting preset)
+        {
+            if (_studioCam == null || _studioRig == null) return;
+            Color bg, keyCol, fillCol, rimCol;
+            float keyInt, fillInt, rimInt;
+            switch (preset)
+            {
+                case AC4GarageLighting.CradleOvercast:
+                    bg = new Color(0.18f, 0.22f, 0.25f, 1f);
+                    keyCol = new Color(0.90f, 0.94f, 1.0f); keyInt = 1.25f;
+                    fillCol = new Color(0.75f, 0.82f, 0.88f); fillInt = 280f;
+                    rimCol = new Color(0.85f, 0.90f, 0.95f); rimInt = 220f;
+                    break;
+                case AC4GarageLighting.RedHangar:
+                    bg = new Color(0.08f, 0.02f, 0.02f, 1f);
+                    keyCol = new Color(1.0f, 0.42f, 0.32f); keyInt = 1.75f;
+                    fillCol = new Color(0.85f, 0.22f, 0.18f); fillInt = 260f;
+                    rimCol = new Color(1.0f, 0.72f, 0.36f); rimInt = 310f;
+                    break;
+                default:
+                    bg = new Color(0.035f, 0.055f, 0.068f, 1f);
+                    keyCol = new Color(1.0f, 0.98f, 0.95f); keyInt = 1.65f;
+                    fillCol = new Color(0.68f, 0.85f, 1.0f); fillInt = 220f;
+                    rimCol = new Color(1.0f, 0.84f, 0.68f); rimInt = 280f;
+                    break;
+            }
+            _studioCam.backgroundColor = bg;
+            var lights = _studioRig.GetComponentsInChildren<Light>(true);
+            foreach (var l in lights)
+            {
+                if (l.gameObject.name.Contains("DirKey")) { l.color = keyCol; l.intensity = keyInt; }
+                else if (l.gameObject.name.Contains("Fill")) { l.color = fillCol; l.intensity = fillInt; }
+                else if (l.gameObject.name.Contains("Rim")) { l.color = rimCol; l.intensity = rimInt; }
+            }
+        }
+
+        public static void TriggerPreviewFireAnim()
+        {
+            if (_previewAnim == null) return;
+            _previewAnim.TriggerWeaponFire("arm_r", true, false, false, 0.55f, AC4WeaponAnimKind.HeavyCannon);
+            _previewAnim.TriggerWeaponFire("arm_l", false, false, false, 0.55f, AC4WeaponAnimKind.RifleSemi);
+            _previewAnim.OpenPart("back_r", 1.2f);
+            _previewAnim.OpenPart("back_l", 1.2f);
+            AC4SfxBank.Play2D("se_weapon", 1, 0.45f);
+        }
+
         public static void EquipPart(AC4PartDef part, int slotVariant = 0)
         {
             if (part == null) return;
@@ -313,7 +361,10 @@ namespace ArmoredCore4NO
                 case "sidebooster": lo.sideBoosterId = part.id; break;
                 case "overedbooster": lo.overedBoosterId = part.id; break;
                 case "arm_unit":
-                    if (slotVariant == 1) lo.armUnitLId = part.id; else lo.armUnitRId = part.id;
+                    if (slotVariant == 1) lo.armUnitLId = part.id;
+                    else if (slotVariant == 2) lo.hangerRId = part.id;
+                    else if (slotVariant == 3) lo.hangerLId = part.id;
+                    else lo.armUnitRId = part.id;
                     break;
                 case "back_unit":
                     if (slotVariant == 1) lo.backUnitLId = part.id; else lo.backUnitRId = part.id;

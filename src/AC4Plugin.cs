@@ -8,7 +8,7 @@ using UnityEngine;
 
 namespace ArmoredCore4NO
 {
-    [BepInPlugin("com.user.armoredcore4no", "Armored Core 4 NEXT NO", "0.3.0")]
+    [BepInPlugin("com.user.armoredcore4no", "Armored Core 4 NEXT NO", "0.3.5")]
     public class AC4Plugin : BaseUnityPlugin
     {
         public static AC4Plugin Instance { get; private set; }
@@ -125,12 +125,40 @@ namespace ArmoredCore4NO
 
             if (AC4Session.IsPiloting && __instance != null && !AC4Session.IsSelfOrAlly(__instance))
             {
+                bool isAf = __instance is AC4ArmsFortUnit;
+                bool isNext = __instance is AC4NextUnit;
+                bool isGrunt = __instance is AC4GruntUnit;
+
                 int reward = __instance.definition != null
                     ? Mathf.Clamp(Mathf.RoundToInt(__instance.definition.value * 450f), 15000, 120000)
                     : 35000;
                 AC4SaveData.Current.credits += reward;
                 AC4SaveData.MarkDirty();
                 AC4TargetingPatches.NotifyAcesHighKill(__instance, AC4Session.PlayerFaction);
+                AC4OrderMatchManager.NotifyKill(__instance);
+
+                if (AC4SaveData.Current?.killRecoveryEnabled ?? true)
+                {
+                    float apPct = isAf ? 0.45f : (isNext ? 0.22f : (isGrunt ? 0.10f : 0.05f));
+                    float paPct = isAf ? 1.00f : (isNext ? 0.30f : (isGrunt ? 0.15f : 0.08f));
+                    float ammoPct = isAf ? 0.40f : (isNext ? 0.20f : (isGrunt ? 0.10f : 0.06f));
+                    float gainedAp = AC4Session.PlayerResources != null
+                        ? AC4Session.PlayerResources.ApplyKillRecovery(apPct, paPct, __instance.unitName)
+                        : 0f;
+                    int gainedAmmo = AC4Session.PlayerWeapons != null
+                        ? AC4Session.PlayerWeapons.RecoverAmmoOnKill(ammoPct)
+                        : 0;
+                    if (gainedAp >= 10f || gainedAmmo > 0)
+                    {
+                        string tag = isAf ? "ARMS FORT" : (isNext ? "NEXT" : (isGrunt ? "NORMAL" : "HOSTILE"));
+                        AC4Session.SetToast($"{tag} KILL  +{gainedAp:F0} AP  +{gainedAmmo} AMMO  +{reward:N0} COAM", 2.8f);
+                    }
+                }
+
+                if (isAf)
+                    AC4KojimaZone.Spawn(__instance.transform.position + Vector3.up * 25f, 380f, 60f, 1.4f);
+                else if (isNext)
+                    AC4KojimaZone.Spawn(__instance.transform.position + Vector3.up * 8f, 190f, 38f, 0.9f);
             }
         }
     }

@@ -33,7 +33,15 @@ namespace ArmoredCore4NO
             ("R BACK UNIT",   "back_unit",     0),
             ("L BACK UNIT",   "back_unit",     1),
             ("SHOULDERS",     "shoulder",      0),
+            ("R HANGAR [4]",  "arm_unit",      2),
+            ("L HANGAR [5]",  "arm_unit",      3),
         };
+
+        private string _makerFilter = "ALL";
+        private string _shareCodeBuf = "";
+        private string _shareStatus = "";
+        private bool _orderTwoVsTwo;
+        private Vector2 _orderScroll;
 
         private static readonly (string label, string cat, int variant, string key)[] _stabSlots =
         {
@@ -163,10 +171,32 @@ namespace ArmoredCore4NO
                 float botY = studioRect.yMax - 34f;
                 GUI.Label(new Rect(studioRect.x + 14, botY + 5f, 360f, 24f),
                     "LMB / RMB DRAG: ROTATE   |   SCROLL: ZOOM");
+                if (GUI.Button(new Rect(studioRect.xMax - 332f, botY, 104f, 24f), "TEST FIRE"))
+                    AC4GarageLogic.TriggerPreviewFireAnim();
                 if (GUI.Button(new Rect(studioRect.xMax - 220f, botY, 102f, 24f), AC4GarageLogic.PauseSpin ? "RESUME SPIN" : "PAUSE SPIN"))
                     AC4GarageLogic.PauseSpin = !AC4GarageLogic.PauseSpin;
                 if (GUI.Button(new Rect(studioRect.xMax - 110f, botY, 96f, 24f), "RESET VIEW"))
                     AC4GarageLogic.ResetPreviewView();
+
+                float topBtnY = studioRect.y + 36f;
+                AC4GarageLighting curLight = AC4SaveData.Current?.garageLighting ?? AC4GarageLighting.LineArkDaylight;
+                (AC4GarageLighting mode, string lbl)[] lightModes = {
+                    (AC4GarageLighting.LineArkDaylight, "LINE ARK"),
+                    (AC4GarageLighting.CradleOvercast, "CRADLE"),
+                    (AC4GarageLighting.RedHangar, "RED HANGAR"),
+                };
+                for (int li = 0; li < lightModes.Length; li++)
+                {
+                    bool sel = curLight == lightModes[li].mode;
+                    GUI.backgroundColor = sel ? new Color(0.32f, 0.88f, 0.65f) : new Color(0.2f, 0.25f, 0.25f, 0.85f);
+                    if (GUI.Button(new Rect(studioRect.x + 14 + li * 98f, topBtnY, 92f, 22f), lightModes[li].lbl))
+                    {
+                        AC4SaveData.Current.garageLighting = lightModes[li].mode;
+                        AC4SaveData.Save();
+                        AC4GarageLogic.ApplyStudioLighting(lightModes[li].mode);
+                    }
+                }
+                GUI.backgroundColor = Color.white;
             }
 
             GUI.color = new Color(0.03f, 0.06f, 0.05f, 0.94f);
@@ -241,7 +271,7 @@ namespace ArmoredCore4NO
 
                 GUILayout.Space(6);
                 int pCnt = AC4Catalog.Data?.presets?.Count ?? 74;
-                string[] tabs = { "ASSEMBLY", $"SCHEMATICS ({pCnt})", "PAINT & CAMO", "FRS TUNING", "STABILIZERS", "ARMS FORTS" };
+                string[] tabs = { "ASSEMBLY", $"PRESETS ({pCnt})", "PAINT", "REG & FRS", "STABS", "AF BOSSES", "ARENA & MORE" };
                 _tabIdx = GUILayout.Toolbar(_tabIdx, tabs, GUILayout.Height(28));
                 GUILayout.Space(6);
 
@@ -252,7 +282,8 @@ namespace ArmoredCore4NO
                 else if (_tabIdx == 2) DrawPaintTab();
                 else if (_tabIdx == 3) DrawTuningTab();
                 else if (_tabIdx == 4) DrawStabilizersTab();
-                else DrawArmsFortsTab();
+                else if (_tabIdx == 5) DrawArmsFortsTab();
+                else DrawArenaAndMoreTab();
 
                 GUILayout.Space(6);
                 DrawFooterSpecs(specs);
@@ -295,13 +326,32 @@ namespace ArmoredCore4NO
             GUILayout.BeginVertical();
             var curSlot = _asmSlots[_selectedSlotIdx];
             var parts = AC4Catalog.GetParts(curSlot.cat);
-            _partScroll = GUILayout.BeginScrollView(_partScroll, GUILayout.Height(Screen.height - 295));
+            var makers = new List<string> { "ALL" };
+            foreach (var mp in parts)
+            {
+                if (!string.IsNullOrWhiteSpace(mp.maker) && !makers.Contains(mp.maker))
+                    makers.Add(mp.maker);
+            }
+            if (!makers.Contains(_makerFilter)) _makerFilter = "ALL";
+            GUILayout.BeginHorizontal();
+            for (int mi = 0; mi < Mathf.Min(makers.Count, 6); mi++)
+            {
+                GUI.backgroundColor = _makerFilter == makers[mi] ? new Color(0.32f, 0.85f, 0.65f) : Color.white;
+                if (GUILayout.Button(makers[mi], GUILayout.Height(20)))
+                    _makerFilter = makers[mi];
+            }
+            GUI.backgroundColor = Color.white;
+            GUILayout.EndHorizontal();
+
+            _partScroll = GUILayout.BeginScrollView(_partScroll, GUILayout.Height(Screen.height - 320));
             if (curSlot.cat == "arm_unit" || curSlot.cat == "back_unit" || curSlot.cat == "shoulder")
             {
                 if (GUILayout.Button("-- UNEQUIP / EMPTY --", GUILayout.Height(24)))
                 {
                     if (curSlot.cat == "arm_unit" && curSlot.variant == 0) lo.armUnitRId = 0;
                     else if (curSlot.cat == "arm_unit" && curSlot.variant == 1) lo.armUnitLId = 0;
+                    else if (curSlot.cat == "arm_unit" && curSlot.variant == 2) lo.hangerRId = 0;
+                    else if (curSlot.cat == "arm_unit" && curSlot.variant == 3) lo.hangerLId = 0;
                     else if (curSlot.cat == "back_unit" && curSlot.variant == 0) lo.backUnitRId = 0;
                     else if (curSlot.cat == "back_unit" && curSlot.variant == 1) lo.backUnitLId = 0;
                     else if (curSlot.cat == "shoulder") lo.shoulderId = 0;
@@ -311,6 +361,8 @@ namespace ArmoredCore4NO
             }
             foreach (var p in parts)
             {
+                if (_makerFilter != "ALL" && !string.Equals(p.maker, _makerFilter, StringComparison.OrdinalIgnoreCase))
+                    continue;
                 bool eq = p.id == GetCurrentSlotPartId(lo, curSlot.cat, curSlot.variant);
                 bool owned = AC4SaveData.IsOwned(p.category, p.id);
                 bool afford = AC4SaveData.Current.credits >= p.price;
@@ -685,22 +737,124 @@ namespace ArmoredCore4NO
 
         private void DrawTuningTab()
         {
+            GUILayout.Label("<b>REGULATION PRESET</b>");
+            GUILayout.BeginHorizontal();
+            for (int i = 0; i < AC4RegulationDB.All.Length; i++)
+            {
+                var rp = AC4RegulationDB.All[i];
+                bool sel = AC4SaveData.Current.regulation == rp.id;
+                GUI.backgroundColor = sel ? new Color(0.32f, 0.90f, 0.65f) : Color.white;
+                if (GUILayout.Button(rp.label, GUILayout.Height(24)))
+                {
+                    AC4SaveData.Current.regulation = rp.id;
+                    AC4SaveData.Save();
+                    AC4Session.SetToast($"{rp.label}: {rp.summary}", 2.8f);
+                }
+            }
+            GUI.backgroundColor = Color.white;
+            GUILayout.EndHorizontal();
+            GUILayout.Label($"<size=11>{AC4RegulationDB.Current.summary}</size>");
+
+            GUILayout.Space(6);
+            GUILayout.Label($"<b>FRS MEMORY TUNING</b>  <size=11>(COAM: {AC4SaveData.Current.credits:N0}{(AC4SaveData.Current.unlockAllParts ? " [FREE]" : "")})</size>");
             var frs = AC4SaveData.Current.activeLoadout.frsTuning;
-            (string lbl, int idx)[] entries =
+            if (frs == null || frs.Length < 32) { frs = new int[32]; AC4SaveData.Current.activeLoadout.frsTuning = frs; }
+            for (int i = 0; i < AC4FrsDB.Slots.Length; i++)
             {
-                ("EN OUTPUT", 0), ("EN CAPACITY", 1), ("PA RECTIFICATION", 2), ("LOAD CAPACITY", 3),
-                ("MAIN HORIZ BOOST", 16), ("MAIN VERT BOOST", 17), ("SIDE BOOST", 18), ("BACK BOOST", 19),
-                ("MAIN QUICK BOOST", 20), ("SIDE QUICK BOOST", 21), ("BACK QUICK BOOST", 22), ("OVERED BOOST", 23),
-                ("TURN PERFORMANCE", 26), ("MOVE PERFORMANCE", 24),
-            };
-            foreach (var e in entries)
-            {
+                var sl = AC4FrsDB.Slots[i];
                 GUILayout.BeginHorizontal();
-                GUILayout.Label($"{e.lbl} ({frs[e.idx]}/50)", GUILayout.Width(180));
-                int v = Mathf.RoundToInt(GUILayout.HorizontalSlider(frs[e.idx], 0, 50));
-                if (v != frs[e.idx]) { frs[e.idx] = v; AC4SaveData.Save(); }
+                GUILayout.Label($"{sl.label} ({frs[sl.index]}/50)", GUILayout.Width(190));
+                int v = Mathf.RoundToInt(GUILayout.HorizontalSlider(frs[sl.index], 0, 50));
+                GUILayout.Label($"<size=10>{sl.coamPerPoint:N0}/pt</size>", GUILayout.Width(68));
+                if (v != frs[sl.index])
+                    AC4FrsDB.TrySetPoint(sl.index, v, out _);
                 GUILayout.EndHorizontal();
             }
+        }
+
+        private void DrawArenaAndMoreTab()
+        {
+            _orderScroll = GUILayout.BeginScrollView(_orderScroll, GUILayout.Height(Screen.height - 295));
+            var st = AC4SaveData.Current;
+            var lo = st.activeLoadout;
+
+            GUILayout.BeginVertical("box");
+            GUILayout.Label("<b>GAMEPLAY &amp; OST OPTIONS</b>");
+            GUILayout.BeginHorizontal();
+            st.vobOnDeploy = GUILayout.Toggle(st.vobOnDeploy, "VOB Drop-In [J]");
+            st.allowWallKick = GUILayout.Toggle(st.allowWallKick, "Wall-Kick QB");
+            st.killRecoveryEnabled = GUILayout.Toggle(st.killRecoveryEnabled, "Kill AP/Ammo Recovery");
+            GUILayout.EndHorizontal();
+            GUILayout.BeginHorizontal();
+            st.bgmEnabled = GUILayout.Toggle(st.bgmEnabled, $"Dynamic BGM ({(AC4MusicManager.HasAnyTracks ? AC4MusicManager.CurrentTrackName : "no tracks in Assets/bgm")})", GUILayout.Width(330));
+            st.bgmVolume = GUILayout.HorizontalSlider(st.bgmVolume, 0f, 1f, GUILayout.Width(160));
+            if (GUILayout.Button("RESCAN", GUILayout.Width(72))) AC4MusicManager.EnsureScanned(true);
+            GUILayout.EndHorizontal();
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6);
+            GUILayout.BeginVertical("box");
+            GUILayout.Label("<b>EMBLEMS / DECALS</b> <size=10>(Drop PNGs into Assets/emblems/)</size>");
+            AC4EmblemManager.EnsureScanned();
+            GUILayout.BeginHorizontal();
+            GUI.backgroundColor = string.IsNullOrEmpty(lo.emblemName) ? new Color(0.32f, 0.90f, 0.65f) : Color.white;
+            if (GUILayout.Button("NONE", GUILayout.Width(72))) { lo.emblemName = ""; AC4SaveData.Save(); AC4GarageLogic.RefreshPreview(); }
+            foreach (var en in AC4EmblemManager.AvailableNames)
+            {
+                GUI.backgroundColor = lo.emblemName == en ? new Color(0.32f, 0.90f, 0.65f) : Color.white;
+                if (GUILayout.Button(en, GUILayout.Width(96))) { lo.emblemName = en; AC4SaveData.Save(); AC4GarageLogic.RefreshPreview(); }
+            }
+            GUI.backgroundColor = Color.white;
+            if (GUILayout.Button("REFRESH", GUILayout.Width(72))) AC4EmblemManager.EnsureScanned(true);
+            GUILayout.EndHorizontal();
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6);
+            GUILayout.BeginVertical("box");
+            GUILayout.Label("<b>LOADOUT SHARE CODE</b>");
+            _shareCodeBuf = GUILayout.TextField(_shareCodeBuf);
+            GUILayout.BeginHorizontal();
+            if (GUILayout.Button("EXPORT TO BOX / CLIPBOARD", GUILayout.Height(22)))
+            {
+                _shareCodeBuf = AC4ShareCode.Export(lo);
+                GUIUtility.systemCopyBuffer = _shareCodeBuf;
+                _shareStatus = "Exported to clipboard!";
+            }
+            if (GUILayout.Button("IMPORT CODE", GUILayout.Height(22)))
+            {
+                if (AC4ShareCode.TryImport(_shareCodeBuf, out var imp, out var err))
+                {
+                    AC4SaveData.UnlockLoadoutParts(imp);
+                    st.activeLoadout = imp;
+                    AC4SaveData.Save();
+                    AC4GarageLogic.RefreshPreview();
+                    _shareStatus = $"Imported '{imp.name}'!";
+                }
+                else _shareStatus = err;
+            }
+            GUILayout.EndHorizontal();
+            if (!string.IsNullOrEmpty(_shareStatus)) GUILayout.Label($"<size=10>{_shareStatus}</size>");
+            GUILayout.EndVertical();
+
+            GUILayout.Space(6);
+            GUILayout.BeginVertical("box");
+            GUILayout.BeginHorizontal();
+            GUILayout.Label($"<b>ORDER MATCH (ARENA)</b>  —  YOUR RANK: #{st.orderMatchRank}  |  WINS: {st.orderMatchWins}");
+            _orderTwoVsTwo = GUILayout.Toggle(_orderTwoVsTwo, "2v2 WINGMAN", GUILayout.Width(110));
+            GUILayout.EndHorizontal();
+            foreach (var op in AC4OrderMatchManager.Roster)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label($"<b>#{op.rank}</b> {op.callsign} — {op.nextName} <size=10>[{op.org}]  {op.reward:N0} COAM</size>");
+                GUI.backgroundColor = op.rank <= 3 ? new Color(1f, 0.45f, 0.35f) : new Color(0.32f, 0.85f, 0.65f);
+                if (GUILayout.Button("LAUNCH DUEL", GUILayout.Width(110), GUILayout.Height(22)))
+                    AC4OrderMatchManager.StartMatch(op.rank, _orderTwoVsTwo);
+                GUI.backgroundColor = Color.white;
+                GUILayout.EndHorizontal();
+            }
+            GUILayout.EndVertical();
+
+            GUILayout.EndScrollView();
         }
 
         private void DrawStabilizersTab()
@@ -805,7 +959,7 @@ namespace ArmoredCore4NO
                 "backbooster" => lo.backBoosterId,
                 "sidebooster" => lo.sideBoosterId,
                 "overedbooster" => lo.overedBoosterId,
-                "arm_unit" => variant == 1 ? lo.armUnitLId : lo.armUnitRId,
+                "arm_unit" => variant == 1 ? lo.armUnitLId : (variant == 2 ? lo.hangerRId : (variant == 3 ? lo.hangerLId : lo.armUnitRId)),
                 "back_unit" => variant == 1 ? lo.backUnitLId : lo.backUnitRId,
                 "shoulder" => lo.shoulderId,
                 _ => 0,

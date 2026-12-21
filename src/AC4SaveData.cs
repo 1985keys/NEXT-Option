@@ -12,6 +12,15 @@ namespace ArmoredCore4NO
         public long credits = 450000;
         public bool unlockAllParts = false;
         public AC4Difficulty difficulty = AC4Difficulty.Normal;
+        public AC4Regulation regulation = AC4Regulation.Reg140;
+        public AC4GarageLighting garageLighting = AC4GarageLighting.LineArkDaylight;
+        public bool vobOnDeploy = true;
+        public bool allowWallKick = true;
+        public bool bgmEnabled = true;
+        public float bgmVolume = 0.45f;
+        public bool killRecoveryEnabled = true;
+        public int orderMatchRank = 10;
+        public int orderMatchWins = 0;
         public AC4Loadout activeLoadout = new AC4Loadout();
         public HashSet<string> unlockedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public List<AC4Loadout> customBlueprints = new List<AC4Loadout>();

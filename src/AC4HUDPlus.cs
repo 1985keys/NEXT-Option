@@ -293,6 +293,28 @@ namespace ArmoredCore4NO
                 const float boxW = 300f;
                 const float boxH = 210f;
                 AC4HudDraw.Brackets(cx - boxW * 0.5f, cy - boxH * 0.5f, boxW, boxH, 26f, 2f, A(mainCol, 0.8f));
+
+                // Second-stage Quick Boost timing flash arc right under reticle
+                if (motor != null && motor.secondStageWindow > 0.01f && motor.secondStageWindow < 0.22f)
+                {
+                    float qbPulse = 0.55f + 0.45f * Mathf.Sin(Time.unscaledTime * 36f);
+                    Color qbCol = new Color(1f, 0.62f, 0.18f, 0.85f * qbPulse);
+                    AC4HudDraw.Rect(cx - 48f, cy + boxH * 0.5f + 10f, 96f, 4f, qbCol);
+                }
+
+                // VOB / Kojima Contamination edge warnings
+                if (motor != null && motor.isVobActive)
+                {
+                    float vobFrac = Mathf.Clamp01(motor.vobTimer / Mathf.Max(0.1f, motor.vobMaxDuration));
+                    AC4HudDraw.Rect(cx - 120f, 198f, 240f * vobFrac, 5f, new Color(0.35f, 0.92f, 1f, 0.90f));
+                }
+                if (AC4KojimaZone.PlayerInsideZone)
+                {
+                    Color kEdge = new Color(0.15f, 1f, 0.55f, 0.22f * Blink(4f));
+                    Color kZero = new Color(0.15f, 1f, 0.55f, 0f);
+                    AC4HudDraw.RectGrad(0f, 0f, 120f, h, kEdge, kZero);
+                    AC4HudDraw.RectGrad(w - 120f, 0f, 120f, h, kZero, kEdge);
+                }
                 AC4HudDraw.Rect(cx - 14f, cy - 0.75f, 9f, 1.5f, mainCol);
                 AC4HudDraw.Rect(cx + 5f, cy - 0.75f, 9f, 1.5f, mainCol);
                 AC4HudDraw.Rect(cx - 0.75f, cy - 14f, 1.5f, 9f, mainCol);

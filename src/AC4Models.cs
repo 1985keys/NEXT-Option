@@ -277,6 +277,23 @@ namespace ArmoredCore4NO
         public Dictionary<string, int> stabilizers = new Dictionary<string, int>();
         public int[] frsTuning = new int[32];
         public AC4ColorConfig colors = new AC4ColorConfig();
+        public string emblemName = "";
+    }
+
+    public enum AC4Regulation
+    {
+        Reg100 = 0,
+        Reg115 = 1,
+        Reg120 = 2,
+        Reg140 = 3,
+        ForAnswer = 4
+    }
+
+    public enum AC4GarageLighting
+    {
+        LineArkDaylight = 0,
+        CradleOvercast = 1,
+        RedHangar = 2
     }
 
     public enum AC4Difficulty
